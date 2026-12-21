@@ -1463,7 +1463,7 @@ export default function App() {
       )}
 
       {/* Header */}
-      <header className="bg-white/95 backdrop-blur-md shadow-xs relative border-b border-gray-200">
+      <header className="bg-white/95 backdrop-blur-md shadow-xs relative z-[60] border-b border-gray-200">
         <div className="max-w-7xl mx-auto px-3 sm:px-4 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
           <div className="flex items-center gap-2 min-w-0 shrink">
             <GlobalMartLogo className="h-7 sm:h-9 w-auto shrink" />
@@ -1506,7 +1506,7 @@ export default function App() {
               </button>
 
               {themeMenuOpen && (
-                <div className="absolute right-0 mt-2 w-56 bg-white border border-gray-100 rounded-2xl shadow-xl p-3 flex flex-col gap-1 z-[10000]">
+                <div className="absolute right-0 mt-2 w-56 bg-white border border-gray-100 rounded-2xl shadow-xl p-3 flex flex-col gap-1 z-[70]">
                   <h3 className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2 px-1">
                     Pilih Tema Warna
                   </h3>
