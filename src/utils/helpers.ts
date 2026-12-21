@@ -142,13 +142,25 @@ export const isNewUpdate = (dateStr: string | null | undefined): boolean => {
   }
 };
 
+export function extractDriveFileId(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '-') return null;
+  const dMatch = trimmed.match(/\/d\/([A-Za-z0-9_-]{10,})/);
+  if (dMatch) return dMatch[1];
+  const idMatch = trimmed.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  if (idMatch) return idMatch[1];
+  return trimmed;
+}
+
 export function getGoogleDriveThumbnail(imgId: string | null | undefined, size: number = 320): string {
-  if (!imgId || imgId === '-') {
+  const cleanId = extractDriveFileId(imgId);
+  if (!cleanId) {
     return `https://placehold.co/${size}x${size}/f8fafc/94a3b8?text=Gambar+belum+tersedia`;
   }
-  // drive.google.com/thumbnail has a highly cached, responsive CDN optimized for rendering speed.
-  // Using &sz=w{size} fetches pre-rendered images which load instantly.
-  return `https://drive.google.com/thumbnail?id=${imgId}&sz=w${size}`;
+  // lh3.googleusercontent.com serves the image directly (HTTP 200) with Access-Control-Allow-Origin: *
+  // Avoids the 302 redirect from drive.google.com/thumbnail that blocks CORS canvas/PDF exports.
+  return `https://lh3.googleusercontent.com/d/${encodeURIComponent(cleanId)}=w${size}`;
 }
 
 export interface GrosirThresholdInfo {

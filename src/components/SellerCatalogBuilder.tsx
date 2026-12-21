@@ -25,6 +25,7 @@ import {
   isNewUpdate,
   parseDate,
   getGoogleDriveThumbnail,
+  extractDriveFileId,
 } from '../utils/helpers';
 
 interface SellerCatalogBuilderProps {
@@ -37,24 +38,66 @@ interface SellerCatalogBuilderProps {
 
 const ITEMS_PER_PAGE = 24;
 
-const loadImageBase64 = (url: string): Promise<string> => {
-  return new Promise((resolve, reject) => {
+const drawToSquareDataUrl = (img: HTMLImageElement, targetSize = 600): string => {
+  const srcW = img.naturalWidth || targetSize;
+  const srcH = img.naturalHeight || targetSize;
+  const canvas = document.createElement('canvas');
+  canvas.width = targetSize;
+  canvas.height = targetSize;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Gagal membuat canvas 2D');
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, targetSize, targetSize);
+
+  const scale = Math.min(targetSize / srcW, targetSize / srcH);
+  const drawW = srcW * scale;
+  const drawH = srcH * scale;
+  const offsetX = (targetSize - drawW) / 2;
+  const offsetY = (targetSize - drawH) / 2;
+
+  ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
+  return canvas.toDataURL('image/jpeg', 0.85);
+};
+
+const loadSingleImageUrl = async (url: string): Promise<string> => {
+  // Attempt 1: fetch as Blob (works reliably with CORS & Service Worker cache)
+  try {
+    const res = await fetch(url, { mode: 'cors', referrerPolicy: 'no-referrer' });
+    if (res.ok) {
+      const blob = await res.blob();
+      if (blob.type.startsWith('image/') || blob.size > 0) {
+        const objectUrl = URL.createObjectURL(blob);
+        try {
+          return await new Promise<string>((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => {
+              try {
+                resolve(drawToSquareDataUrl(img));
+              } catch (err) {
+                reject(err);
+              }
+            };
+            img.onerror = () => reject(new Error('Gagal membaca gambar dari blob'));
+            img.src = objectUrl;
+          });
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
+      }
+    }
+  } catch {
+    // Fallback to Image element loader below
+  }
+
+  // Attempt 2: Image element with crossOrigin + no-referrer
+  return new Promise<string>((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'Anonymous';
+    img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
     img.onload = () => {
       try {
-        const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth || 400;
-        canvas.height = img.naturalHeight || 400;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(img, 0, 0);
-          resolve(canvas.toDataURL('image/jpeg', 0.82));
-        } else {
-          reject(new Error('Gagal membuat canvas 2D'));
-        }
+        resolve(drawToSquareDataUrl(img));
       } catch (err) {
         reject(err);
       }
@@ -62,6 +105,28 @@ const loadImageBase64 = (url: string): Promise<string> => {
     img.onerror = () => reject(new Error('Gagal memuat gambar'));
     img.src = url;
   });
+};
+
+const loadDriveImageForPdf = async (rawImgId: string): Promise<string> => {
+  const cleanId = extractDriveFileId(rawImgId);
+  if (!cleanId) throw new Error('ID gambar tidak valid');
+
+  const encoded = encodeURIComponent(cleanId);
+  const candidates = [
+    `https://lh3.googleusercontent.com/d/${encoded}=w600`,
+    `https://lh3.googleusercontent.com/d/${encoded}=s600`,
+    `https://lh3.googleusercontent.com/d/${encoded}`,
+  ];
+
+  let lastErr: unknown;
+  for (const url of candidates) {
+    try {
+      return await loadSingleImageUrl(url);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('Gagal memuat gambar dari Google Drive');
 };
 
 export default function SellerCatalogBuilder({
@@ -351,6 +416,7 @@ export default function SellerCatalogBuilder({
       };
 
       drawTemplate();
+      let failedImages = 0;
 
       for (let i = 0; i < selectedProducts.length; i++) {
         const indexOnPage = i % itemsPerPdfPage;
@@ -375,10 +441,11 @@ export default function SellerCatalogBuilder({
         const imgId = p.fotoProdukId || p.gambarStoryId;
         if (imgId && imgId !== '-') {
           try {
-            const imgUrl = getGoogleDriveThumbnail(imgId, 480);
-            const b64 = await loadImageBase64(imgUrl);
+            const b64 = await loadDriveImageForPdf(imgId);
             doc.addImage(b64, 'JPEG', x + 0.8, y + 0.8, imageBoxWidth - 1.6, imageBoxHeight - 1.6, undefined, 'FAST');
-          } catch {
+          } catch (imgErr) {
+            failedImages++;
+            console.warn(`Gagal memuat gambar produk ${p.sku}:`, imgErr);
             doc.setTextColor(148, 163, 184);
             doc.setFontSize(cols <= 2 ? 9 : 6);
             doc.setFont('helvetica', 'bold');
@@ -439,7 +506,14 @@ export default function SellerCatalogBuilder({
 
       const finalName = (customName || pdfFileName || 'Katalog_GlobalMart').trim().replace(/\.pdf$/i, '');
       doc.save(`${finalName}.pdf`);
-      showToast(`PDF Katalog "${finalName}.pdf" berhasil diunduh!`, 'success');
+      if (failedImages > 0) {
+        showToast(
+          `PDF "${finalName}.pdf" diunduh (${failedImages} gambar gagal dimuat — cek izin/koneksi).`,
+          'error'
+        );
+      } else {
+        showToast(`PDF Katalog "${finalName}.pdf" berhasil diunduh!`, 'success');
+      }
     } catch (err) {
       console.error(err);
       showToast('Gagal membuat file PDF katalog.', 'error');
@@ -913,7 +987,12 @@ export default function SellerCatalogBuilder({
                           <div key={p.id} className="flex flex-col h-full overflow-hidden">
                             <div className="flex-1 border border-blue-600 rounded bg-slate-50 flex items-center justify-center overflow-hidden min-h-0">
                               {imgUrl ? (
-                                <img src={imgUrl} alt={p.nama} className="max-w-full max-h-full object-contain" />
+                                <img
+                                  src={imgUrl}
+                                  alt={p.nama}
+                                  referrerPolicy="no-referrer"
+                                  className="max-w-full max-h-full object-contain"
+                                />
                               ) : (
                                 <span className="text-[8px] text-slate-400 font-bold">No Image</span>
                               )}
