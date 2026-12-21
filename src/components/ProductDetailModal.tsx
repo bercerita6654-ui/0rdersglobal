@@ -35,9 +35,12 @@ export default function ProductDetailModal({
   const imgId = product.fotoProdukId || product.gambarStoryId;
   const imgUrl = getGoogleDriveThumbnail(imgId, 640);
   const totalStock = (product.stok.toko || 0) + (product.stok.gudang || 0);
-  const grosirThreshold = autoGrosirEnabled && product.harga.grosir > 0
-    ? parseGrosirThresholdFromInfoUnit(product.infoUnit, product.unit)
-    : null;
+  const grosirThreshold =
+    (priceMode === 'all' || priceMode === 'eceran') &&
+    autoGrosirEnabled &&
+    product.harga.grosir > 0
+      ? parseGrosirThresholdFromInfoUnit(product.infoUnit, product.unit)
+      : null;
   const resolvedCustomPrice = customPrice !== undefined && customPrice > 0
     ? customPrice
     : product.harga.eceran;

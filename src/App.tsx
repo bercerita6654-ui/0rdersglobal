@@ -925,13 +925,6 @@ export default function App() {
 
     if (isBuyerMode && effectivePriceMode !== 'all') {
       if (effectivePriceMode === 'custom') {
-        if (meetsGrosir) {
-          return {
-            price: product.harga.grosir,
-            tierLabel: 'Grosir (Auto)',
-            autoGrosirApplied: true,
-          };
-        }
         return {
           price: getBuyerCustomPrice(product),
           tierLabel: 'Harga Khusus',
@@ -998,8 +991,8 @@ export default function App() {
   const maybeNotifyAutoGrosir = (product: Product, oldQty: number, newQty: number, baseTier: CartItem['priceTier']) => {
     if (!effectiveAutoGrosir || product.harga.grosir <= 0) return;
     const isEligibleBase =
-      (isBuyerMode && (effectivePriceMode === 'eceran' || effectivePriceMode === 'custom')) ||
-      (!isBuyerMode || effectivePriceMode === 'all') && baseTier === 'eceran';
+      (isBuyerMode && effectivePriceMode === 'eceran') ||
+      ((!isBuyerMode || effectivePriceMode === 'all') && baseTier === 'eceran');
     if (!isEligibleBase) return;
     const threshold = parseGrosirThresholdFromInfoUnit(product.infoUnit, product.unit);
     if (!threshold) return;
@@ -1074,7 +1067,7 @@ export default function App() {
         return {
           baseUnitPrice: getBuyerCustomPrice(product),
           baseTierLabel: 'Harga Khusus',
-          canUpgradeToGrosir: true,
+          canUpgradeToGrosir: false,
           existingCartQty,
         };
       }
@@ -1777,7 +1770,7 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
-                  {!isBuyerMode && (
+                  {!isBuyerMode && globalPriceTier === 'eceran' && (
                     <button
                       type="button"
                       onClick={() => setSellerAutoGrosir((v) => !v)}
@@ -1786,13 +1779,16 @@ export default function App() {
                           ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
                           : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
                       }`}
-                      title="Otomatis pindah ke harga Grosir saat qty mencapai jumlah 1 DUS pada Info Unit"
+                      title="Otomatis pindah ke harga Grosir saat qty mencapai jumlah 1 DUS pada Info Unit (berlaku untuk harga Eceran)"
                     >
                       <Sparkles className="w-3 h-3 shrink-0" />
                       <span>Auto Grosir: {sellerAutoGrosir ? 'ON' : 'OFF'}</span>
                     </button>
                   )}
-                  {isBuyerMode && effectiveAutoGrosir && (
+                  {isBuyerMode &&
+                    effectiveAutoGrosir &&
+                    (effectivePriceMode === 'eceran' ||
+                      (effectivePriceMode === 'all' && globalPriceTier === 'eceran')) && (
                     <span className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
                       <Sparkles className="w-3 h-3 shrink-0" />
                       <span>Auto Grosir Aktif</span>
@@ -1923,11 +1919,6 @@ export default function App() {
                 paginatedProducts.map((product) => {
                   const cartItem = resolvedCart.find((i) => i.product.id === product.id);
                   const isInCart = Boolean(cartItem);
-                  const grosirThreshold =
-                    effectiveAutoGrosir && product.harga.grosir > 0
-                      ? parseGrosirThresholdFromInfoUnit(product.infoUnit, product.unit)
-                      : null;
-
                   const rawActiveTier = isInCart
                     ? cartItem!.priceTier
                     : catalogTiers[product.id] || globalPriceTier;
@@ -1938,6 +1929,10 @@ export default function App() {
                         ? 'eceran'
                         : rawActiveTier;
                   const activeCustomPrice = isInCart ? cartItem!.customPrice : catalogCustomPrices[product.id] || 0;
+                  const grosirThreshold =
+                    effectiveAutoGrosir && activeTier === 'eceran' && product.harga.grosir > 0
+                      ? parseGrosirThresholdFromInfoUnit(product.infoUnit, product.unit)
+                      : null;
 
                   const imgId = product.fotoProdukId || product.gambarStoryId;
                   const hasImage = imgId && imgId !== '-' && imgId !== '';
@@ -2650,7 +2645,16 @@ export default function App() {
             ? getBuyerCustomPrice(selectedProductDetail)
             : undefined
         }
-        autoGrosirEnabled={effectiveAutoGrosir}
+        autoGrosirEnabled={
+          effectiveAutoGrosir &&
+          (selectedProductDetail
+            ? isBuyerMode && effectivePriceMode !== 'all'
+              ? effectivePriceMode === 'eceran'
+              : (cart.find((i) => i.product.id === selectedProductDetail.id)?.priceTier ||
+                  catalogTiers[selectedProductDetail.id] ||
+                  globalPriceTier) === 'eceran'
+            : false)
+        }
         showStock={effectiveShowStock}
       />
 
