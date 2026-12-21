@@ -52,6 +52,7 @@ import {
   getFormattedDate,
   getGoogleDriveThumbnail,
   parseGrosirThresholdFromInfoUnit,
+  parseUnitOptionsFromInfoUnit,
 } from './utils/helpers';
 import { downloadOrderExcel } from './utils/excelExport';
 
@@ -69,6 +70,7 @@ import HistoryModal from './components/HistoryModal';
 import ProductDetailModal from './components/ProductDetailModal';
 import SellerAccessModal from './components/SellerAccessModal';
 import SellerCatalogBuilder from './components/SellerCatalogBuilder';
+import AddUnitModal from './components/AddUnitModal';
 import { GlobalMartLogo } from './components/GlobalMartLogo';
 
 const SHEET_STOCK_LIST_URL =
@@ -290,6 +292,7 @@ export default function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [selectedProductDetail, setSelectedProductDetail] = useState<Product | null>(null);
+  const [unitModalProduct, setUnitModalProduct] = useState<Product | null>(null);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
   // Toast & refresh
@@ -1008,9 +1011,10 @@ export default function App() {
     }
   };
 
-  const addToCart = (productId: string) => {
+  const addToCart = (productId: string, qtyToAdd = 1): boolean => {
     const product = visibleBaseProducts.find((p) => p.id === productId);
-    if (!product) return;
+    if (!product) return false;
+    const safeAdd = Math.max(1, Math.floor(qtyToAdd));
 
     const existing = cart.find((item) => item.product.id === productId);
     const lockedTier = isBuyerMode && effectivePriceMode !== 'all' ? effectivePriceMode : null;
@@ -1028,14 +1032,79 @@ export default function App() {
           : (selectedTier !== 'custom' ? product.harga[selectedTier] : product.harga.eceran) || 0;
 
     if (existing) {
-      const nextQty = existing.qty + 1;
+      const nextQty = existing.qty + safeAdd;
       maybeNotifyAutoGrosir(product, existing.qty, nextQty, existing.priceTier);
       setCart(cart.map((item) => (item.product.id === productId ? { ...item, qty: nextQty } : item)));
     } else {
-      maybeNotifyAutoGrosir(product, 0, 1, selectedTier);
-      setCart([...cart, { product, qty: 1, priceTier: selectedTier, customPrice: selectedCustomPrice, note: '' }]);
+      maybeNotifyAutoGrosir(product, 0, safeAdd, selectedTier);
+      setCart([...cart, { product, qty: safeAdd, priceTier: selectedTier, customPrice: selectedCustomPrice, note: '' }]);
+    }
+    return true;
+  };
+
+  const handleAddButtonClick = (productId: string, showDirectToast = false) => {
+    const product = visibleBaseProducts.find((p) => p.id === productId);
+    if (!product) return;
+    const unitOptions = parseUnitOptionsFromInfoUnit(product.infoUnit, product.unit);
+    if (unitOptions.length > 1) {
+      setUnitModalProduct(product);
+      return;
+    }
+    const added = addToCart(productId, 1);
+    if (added && showDirectToast) {
+      showToast('Berhasil ditambahkan ke keranjang!', 'success');
     }
   };
+
+  const unitModalOptions = useMemo(() => {
+    return unitModalProduct
+      ? parseUnitOptionsFromInfoUnit(unitModalProduct.infoUnit, unitModalProduct.unit)
+      : [];
+  }, [unitModalProduct]);
+
+  const getUnitModalPricingContext = (product: Product | null) => {
+    if (!product) {
+      return { baseUnitPrice: 0, baseTierLabel: 'Eceran', canUpgradeToGrosir: false, existingCartQty: 0 };
+    }
+    const existing = cart.find((i) => i.product.id === product.id);
+    const existingCartQty = existing ? existing.qty : 0;
+
+    if (isBuyerMode && effectivePriceMode !== 'all') {
+      if (effectivePriceMode === 'custom') {
+        return {
+          baseUnitPrice: getBuyerCustomPrice(product),
+          baseTierLabel: 'Harga Khusus',
+          canUpgradeToGrosir: true,
+          existingCartQty,
+        };
+      }
+      return {
+        baseUnitPrice: product.harga[effectivePriceMode] || 0,
+        baseTierLabel: PRICE_TIER_LABELS[effectivePriceMode],
+        canUpgradeToGrosir: effectivePriceMode === 'eceran',
+        existingCartQty,
+      };
+    }
+
+    const activeTier = existing?.priceTier || catalogTiers[product.id] || globalPriceTier;
+    if (activeTier === 'custom') {
+      const customVal = existing?.customPrice ?? catalogCustomPrices[product.id] ?? product.harga.eceran ?? 0;
+      return {
+        baseUnitPrice: customVal,
+        baseTierLabel: 'Custom',
+        canUpgradeToGrosir: false,
+        existingCartQty,
+      };
+    }
+    return {
+      baseUnitPrice: product.harga[activeTier] || 0,
+      baseTierLabel: PRICE_TIER_LABELS[activeTier],
+      canUpgradeToGrosir: activeTier === 'eceran',
+      existingCartQty,
+    };
+  };
+
+  const unitModalPricing = getUnitModalPricingContext(unitModalProduct);
 
   const updateCartQty = (productId: string, delta: number) => {
     const item = cart.find((i) => i.product.id === productId);
@@ -1289,7 +1358,7 @@ export default function App() {
     if (effectiveShowStock) {
       if (compact) {
         return (
-          <div className="flex gap-1 mb-2 text-[8px] sm:text-[9px] font-semibold text-slate-500 flex-wrap">
+          <div className="flex gap-1 text-[8px] sm:text-[9px] font-semibold text-slate-500 flex-wrap">
             <span className="bg-slate-50 px-1 py-0.5 rounded border border-slate-200">T: {product.stok.toko}</span>
             <span className="bg-slate-50 px-1 py-0.5 rounded border border-slate-200">G: {product.stok.gudang}</span>
           </div>
@@ -1305,7 +1374,7 @@ export default function App() {
 
     const totalStock = (product.stok.toko || 0) + (product.stok.gudang || 0);
     return (
-      <div className={compact ? 'mb-2' : ''}>
+      <div>
         <span
           className={`inline-block text-[8px] sm:text-[9px] font-bold px-1.5 py-0.5 rounded border ${
             totalStock > 0
@@ -1982,6 +2051,11 @@ export default function App() {
                                 Min. {grosirThreshold.minQty} {product.unit || grosirThreshold.targetUnit} → Grosir
                               </span>
                             )}
+                            {product.infoUnit && product.infoUnit.trim() !== '-' && (
+                              <span className="inline-flex items-center text-[8px] sm:text-[9px] font-bold bg-amber-50 text-amber-900 border border-amber-200/80 px-1.5 py-0.5 rounded">
+                                {product.infoUnit}
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -2029,7 +2103,7 @@ export default function App() {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => addToCart(product.id)}
+                                onClick={() => handleAddButtonClick(product.id)}
                                 className="active-tap w-full py-1.5 sm:py-2 bg-primary-400 hover:bg-primary-500 text-primary-950 font-bold rounded-lg flex items-center justify-center gap-1 transition-all shadow-xs text-[10px] sm:text-xs cursor-pointer"
                               >
                                 <PlusCircle className="w-3.5 h-3.5" />
@@ -2084,15 +2158,25 @@ export default function App() {
                         >
                           {product.nama}
                         </h3>
-                        {renderStockInfo(product, true)}
-                        {grosirThreshold && (
-                          <div className="mb-1.5">
-                            <span className="inline-flex items-center gap-0.5 text-[8px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded">
-                              <Sparkles className="w-2.5 h-2.5 shrink-0" />
-                              Min. {grosirThreshold.minQty} → Grosir
-                            </span>
+                        <div className="flex items-start justify-between gap-1.5 mb-2">
+                          <div className="flex flex-col gap-1 min-w-0">
+                            {renderStockInfo(product, true)}
+                            {grosirThreshold && (
+                              <span className="inline-flex items-center gap-0.5 text-[8px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded w-fit">
+                                <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                                Min. {grosirThreshold.minQty} → Grosir
+                              </span>
+                            )}
                           </div>
-                        )}
+                          {product.infoUnit && product.infoUnit.trim() !== '-' && (
+                            <div
+                              className="bg-amber-50 border border-amber-200/80 text-amber-900 rounded-md px-1.5 py-1 text-[8px] sm:text-[9px] font-bold leading-tight text-right max-w-[54%] break-words shrink-0"
+                              title={product.infoUnit}
+                            >
+                              {product.infoUnit}
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       <div className="w-full mt-auto flex flex-col justify-end">
@@ -2140,7 +2224,7 @@ export default function App() {
                           ) : (
                             <button
                               type="button"
-                              onClick={() => addToCart(product.id)}
+                              onClick={() => handleAddButtonClick(product.id)}
                               className="active-tap w-full py-1.5 sm:py-2 bg-primary-400 hover:bg-primary-500 text-primary-950 font-bold rounded-lg flex items-center justify-center gap-1 transition-all shadow-xs text-[10px] sm:text-xs mt-0.5 cursor-pointer"
                             >
                               <PlusCircle className="w-3.5 h-3.5" />
@@ -2378,6 +2462,37 @@ export default function App() {
                         </div>
                       </div>
 
+                      {(() => {
+                        const bulkOpts = parseUnitOptionsFromInfoUnit(item.product.infoUnit, item.product.unit).filter(
+                          (o) => o.isBulk
+                        );
+                        if (bulkOpts.length === 0) return null;
+                        return (
+                          <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[10px] font-semibold text-slate-400 mr-0.5">Tambah cepat:</span>
+                            {bulkOpts.map((opt) => (
+                              <button
+                                key={opt.unitName}
+                                type="button"
+                                onClick={() => {
+                                  updateCartQty(item.product.id, opt.qty);
+                                  showToast(
+                                    `+${opt.label} (+${opt.qty.toLocaleString('id-ID')} ${item.product.unit || ''})`,
+                                    'success'
+                                  );
+                                }}
+                                className="active-tap inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold text-[10px] cursor-pointer transition-colors"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>
+                                  {opt.label} ({opt.qty.toLocaleString('id-ID')})
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })()}
+
                       <div className="mt-3 bg-primary-50/50 border border-primary-100 rounded-lg p-2 flex items-center gap-2 focus-within:ring-2 focus-within:ring-primary-400 focus-within:border-primary-400 transition-all">
                         <PenLine className="w-4 h-4 text-primary-500" />
                         <input
@@ -2528,10 +2643,7 @@ export default function App() {
       <ProductDetailModal
         product={selectedProductDetail}
         onClose={() => setSelectedProductDetail(null)}
-        onAddToCart={(id) => {
-          addToCart(id);
-          showToast('Berhasil ditambahkan ke keranjang!', 'success');
-        }}
+        onAddToCart={(id) => handleAddButtonClick(id, true)}
         priceMode={effectivePriceMode}
         customPrice={
           selectedProductDetail && isBuyerMode && effectivePriceMode === 'custom'
@@ -2540,6 +2652,42 @@ export default function App() {
         }
         autoGrosirEnabled={effectiveAutoGrosir}
         showStock={effectiveShowStock}
+      />
+
+      <AddUnitModal
+        product={unitModalProduct}
+        options={unitModalOptions}
+        baseUnitPrice={unitModalPricing.baseUnitPrice}
+        baseTierLabel={unitModalPricing.baseTierLabel}
+        autoGrosirEnabled={effectiveAutoGrosir}
+        canUpgradeToGrosir={unitModalPricing.canUpgradeToGrosir}
+        existingCartQty={unitModalPricing.existingCartQty}
+        onClose={() => setUnitModalProduct(null)}
+        onSelect={(productId, qtyToAdd, label) => {
+          const added = addToCart(productId, qtyToAdd);
+          if (added) {
+            const p = visibleBaseProducts.find((item) => item.id === productId);
+            const willNotifyAuto =
+              p &&
+              effectiveAutoGrosir &&
+              p.harga.grosir > 0 &&
+              unitModalPricing.canUpgradeToGrosir &&
+              (() => {
+                const th = parseGrosirThresholdFromInfoUnit(p.infoUnit, p.unit);
+                return Boolean(
+                  th &&
+                    unitModalPricing.existingCartQty < th.minQty &&
+                    unitModalPricing.existingCartQty + qtyToAdd >= th.minQty
+                );
+              })();
+            if (!willNotifyAuto) {
+              showToast(
+                `Ditambahkan ${label} (+${qtyToAdd.toLocaleString('id-ID')} ${p?.unit || ''}) ke keranjang!`,
+                'success'
+              );
+            }
+          }
+        }}
       />
 
       {/* Seller-Only Access & Link Manager Modal */}
