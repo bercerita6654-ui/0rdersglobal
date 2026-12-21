@@ -1,0 +1,92 @@
+{
+  "entities": {
+    "BuyerCatalog": {
+      "title": "BuyerCatalog",
+      "description": "Konfigurasi akses katalog produk yang dibuat penjual untuk link pembeli tertentu.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "UID pemilik (penjual) yang membuat konfigurasi katalog ini.",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Judul atau nama katalog khusus pembeli (contoh: Katalog Toko Budi).",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "welcomeNote": {
+          "type": "string",
+          "description": "Pesan sambutan singkat yang ditampilkan di bagian atas katalog pembeli.",
+          "maxLength": 300
+        },
+        "accessMode": {
+          "type": "string",
+          "enum": ["all", "filter", "selected"],
+          "description": "Mode akses produk: semua produk, filter kategori/merk, atau pilihan manual per produk."
+        },
+        "allowedProductIds": {
+          "type": "array",
+          "description": "Daftar ID/SKU produk yang diizinkan tampil saat accessMode = selected (maksimal 5000 item)."
+        },
+        "allowedCategories": {
+          "type": "array",
+          "description": "Daftar kategori yang diizinkan saat accessMode = filter (maksimal 200 item)."
+        },
+        "allowedBrands": {
+          "type": "array",
+          "description": "Daftar merk yang diizinkan saat accessMode = filter (maksimal 200 item)."
+        },
+        "allowedCount": {
+          "type": "integer",
+          "description": "Jumlah ringkasan produk yang aktif pada konfigurasi ini."
+        },
+        "priceMode": {
+          "type": "string",
+          "enum": ["all", "eceran", "grosir", "partai"],
+          "description": "Aturan harga yang terlihat oleh pembeli."
+        },
+        "showStock": {
+          "type": "boolean",
+          "description": "Menampilkan jumlah stok asli toko/gudang (true) atau hanya status Tersedia/Habis (false)."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Status aktif link pembeli. Jika false, link tidak dapat diakses pembeli."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan dokumen (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir dokumen (server timestamp)."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "title",
+        "welcomeNote",
+        "accessMode",
+        "allowedProductIds",
+        "allowedCategories",
+        "allowedBrands",
+        "allowedCount",
+        "priceMode",
+        "showStock",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/buyerCatalogs/{catalogId}": {
+      "schema": { "$ref": "#/entities/BuyerCatalog" },
+      "description": "Konfigurasi link katalog pembeli per penjual. Pembeli hanya dapat membaca dokumen tunggal (get) yang berstatus active == true; hanya pemilik terverifikasi yang dapat list/create/update/delete."
+    }
+  }
+}

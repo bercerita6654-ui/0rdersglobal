@@ -1,0 +1,141 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 64
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidStringList(arr, maxSize) {
+      return arr is list
+        && arr.size() <= maxSize
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 100));
+    }
+
+    function isValidBuyerCatalog(data) {
+      return data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid.size() >= 1
+        && data.ownerUid.size() <= 128
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.welcomeNote is string
+        && data.welcomeNote.size() <= 300
+        && data.accessMode in ['all', 'filter', 'selected']
+        && isValidStringList(data.allowedProductIds, 5000)
+        && isValidStringList(data.allowedCategories, 200)
+        && isValidStringList(data.allowedBrands, 200)
+        && data.allowedCount is int
+        && data.allowedCount >= 0
+        && data.allowedCount <= 50000
+        && data.priceMode in ['all', 'eceran', 'grosir', 'partai']
+        && data.showStock is bool
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /buyerCatalogs/{catalogId} {
+      // Single-doc read: Buyers can fetch any ACTIVE catalog by exact ID without signing in;
+      // Owners can read their own catalogs even when paused (active == false).
+      allow get: if isValidId(catalogId)
+        && (
+          existing().active == true
+          || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
+        );
+
+      // List query: Only verified owners can list their own catalogs.
+      allow list: if isVerifiedUser()
+        && existing().ownerUid == request.auth.uid;
+
+      // Create: Strict required & allowed keys, verified owner, server timestamps.
+      allow create: if isVerifiedUser()
+        && isValidId(catalogId)
+        && incoming().keys().hasAll([
+          'ownerUid',
+          'title',
+          'welcomeNote',
+          'accessMode',
+          'allowedProductIds',
+          'allowedCategories',
+          'allowedBrands',
+          'allowedCount',
+          'priceMode',
+          'showStock',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerUid',
+          'title',
+          'welcomeNote',
+          'accessMode',
+          'allowedProductIds',
+          'allowedCategories',
+          'allowedBrands',
+          'allowedCount',
+          'priceMode',
+          'showStock',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidBuyerCatalog(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Update: Validation blueprint first, immutable ownerUid & createdAt, strict affected keys.
+      allow update: if isVerifiedUser()
+        && isValidBuyerCatalog(incoming())
+        && isValidId(catalogId)
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'welcomeNote',
+          'accessMode',
+          'allowedProductIds',
+          'allowedCategories',
+          'allowedBrands',
+          'allowedCount',
+          'priceMode',
+          'showStock',
+          'active',
+          'updatedAt'
+        ]);
+
+      // Delete: Only the verified owner can delete their own catalog link.
+      allow delete: if isVerifiedUser()
+        && isValidId(catalogId)
+        && existing().ownerUid == request.auth.uid;
+    }
+  }
+}
