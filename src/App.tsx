@@ -35,6 +35,7 @@ import {
   Lock,
   ArrowLeft,
   ShieldCheck,
+  BookOpen,
 } from 'lucide-react';
 
 // Types & Helpers
@@ -64,6 +65,7 @@ import CheckoutModal from './components/CheckoutModal';
 import HistoryModal from './components/HistoryModal';
 import ProductDetailModal from './components/ProductDetailModal';
 import SellerAccessModal from './components/SellerAccessModal';
+import SellerCatalogBuilder from './components/SellerCatalogBuilder';
 import { GlobalMartLogo } from './components/GlobalMartLogo';
 
 const SHEET_STOCK_LIST_URL =
@@ -141,8 +143,9 @@ export default function App() {
   const effectivePriceMode: BuyerPriceMode = activeBuyerCatalog ? activeBuyerCatalog.priceMode : 'all';
   const effectiveShowStock: boolean = activeBuyerCatalog ? activeBuyerCatalog.showStock : true;
 
-  // Seller access modal
+  // Seller access modal & active seller tab (Katalog PDF only visible in Seller Mode)
   const [sellerAccessOpen, setSellerAccessOpen] = useState(false);
+  const [sellerTab, setSellerTab] = useState<'shop' | 'catalog'>('shop');
 
   // Core Data Lists with instant cache initialization
   const [products, setProducts] = useState<Product[]>(() => {
@@ -1388,6 +1391,47 @@ export default function App() {
         </div>
       </header>
 
+      {/* Seller-only Tab Switcher: Belanja & Buat Katalog PDF (hidden in Buyer Mode) */}
+      {!isBuyerMode && (
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 pt-3 sm:pt-5">
+          <div className="flex gap-1.5 bg-white p-1.5 rounded-xl shadow-2xs border border-gray-200 w-full sm:w-fit">
+            <button
+              type="button"
+              onClick={() => setSellerTab('shop')}
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg font-bold transition-all active-tap cursor-pointer whitespace-nowrap text-xs sm:text-sm ${
+                sellerTab === 'shop'
+                  ? 'bg-primary-400 text-primary-950 shadow-xs'
+                  : 'text-gray-500 hover:bg-gray-50'
+              }`}
+            >
+              <Package className="w-4 h-4" /> Belanja
+            </button>
+            <button
+              type="button"
+              onClick={() => setSellerTab('catalog')}
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg font-bold transition-all active-tap cursor-pointer whitespace-nowrap text-xs sm:text-sm ${
+                sellerTab === 'catalog'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-gray-500 hover:bg-gray-50'
+              }`}
+            >
+              <BookOpen className="w-4 h-4" /> Buat Katalog PDF
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!isBuyerMode && sellerTab === 'catalog' ? (
+        <main className="max-w-7xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-20">
+          <SellerCatalogBuilder
+            products={products}
+            availableCategories={allCategories}
+            availableBrands={allBrands}
+            globalPriceTier={globalPriceTier}
+            showToast={showToast}
+          />
+        </main>
+      ) : (
       <main className="max-w-7xl mx-auto px-3 sm:px-4 pt-3 sm:pt-6 pb-28 sm:pb-36 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 relative">
         {/* Left Column: Products */}
         <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
@@ -2215,9 +2259,10 @@ export default function App() {
           </div>
         </div>
       </main>
+      )}
 
       {/* Sticky Mobile Cart Bar */}
-      {cartQty > 0 && (
+      {cartQty > 0 && (isBuyerMode || sellerTab === 'shop') && (
         <div className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-gray-200 shadow-[0_-8px_20px_rgba(0,0,0,0.08)] px-3.5 py-2.5 sm:p-3.5 lg:hidden z-30 animate-fadeIn">
           <div className="flex justify-between items-center gap-3">
             <div className="flex flex-col min-w-0">
