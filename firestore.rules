@@ -53,7 +53,10 @@ service cloud.firestore {
         && data.allowedCount is int
         && data.allowedCount >= 0
         && data.allowedCount <= 50000
-        && data.priceMode in ['all', 'eceran', 'grosir', 'partai']
+        && data.priceMode in ['all', 'eceran', 'grosir', 'partai', 'custom']
+        && (!('customPrices' in data) || (data.customPrices is map && data.customPrices.size() <= 5000))
+        && (!('autoGrosirByInfoUnit' in data) || data.autoGrosirByInfoUnit is bool)
+        && (!('excelPassword' in data) || (data.excelPassword is string && data.excelPassword.size() <= 32))
         && data.showStock is bool
         && data.active is bool
         && data.createdAt is timestamp
@@ -86,6 +89,9 @@ service cloud.firestore {
           'allowedBrands',
           'allowedCount',
           'priceMode',
+          'customPrices',
+          'autoGrosirByInfoUnit',
+          'excelPassword',
           'showStock',
           'active',
           'createdAt',
@@ -101,6 +107,9 @@ service cloud.firestore {
           'allowedBrands',
           'allowedCount',
           'priceMode',
+          'customPrices',
+          'autoGrosirByInfoUnit',
+          'excelPassword',
           'showStock',
           'active',
           'createdAt',
@@ -127,6 +136,9 @@ service cloud.firestore {
           'allowedBrands',
           'allowedCount',
           'priceMode',
+          'customPrices',
+          'autoGrosirByInfoUnit',
+          'excelPassword',
           'showStock',
           'active',
           'updatedAt'

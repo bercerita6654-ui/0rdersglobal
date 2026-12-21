@@ -26,6 +26,9 @@ export interface BuyerCatalogInput {
   allowedBrands: string[];
   allowedCount: number;
   priceMode: BuyerPriceMode;
+  customPrices?: Record<string, number>;
+  autoGrosirByInfoUnit: boolean;
+  excelPassword: string;
   showStock: boolean;
   active: boolean;
 }
@@ -52,6 +55,28 @@ export function sanitizeStringList(arr: string[], maxLen: number, maxItemLen = 1
     if (unique.size >= maxLen) break;
   }
   return Array.from(unique);
+}
+
+export function sanitizeCustomPrices(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, number> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 5000) break;
+    const key = String(k || '').trim().slice(0, 80);
+    if (!key) continue;
+    const num = Number(v);
+    if (Number.isFinite(num) && num >= 0) {
+      result[key] = Math.min(1_000_000_000, Math.round(num));
+      count++;
+    }
+  }
+  return result;
+}
+
+export function sanitizeExcelPassword(pw: unknown): string {
+  const trimmed = String(pw ?? '0000').trim().slice(0, 32);
+  return trimmed || '0000';
 }
 
 export function filterProductsByBuyerCatalog(
@@ -120,6 +145,9 @@ export async function fetchBuyerCatalogById(catalogId: string): Promise<BuyerCat
       allowedBrands: Array.isArray(data.allowedBrands) ? data.allowedBrands : [],
       allowedCount: typeof data.allowedCount === 'number' ? data.allowedCount : 0,
       priceMode: (data.priceMode as BuyerPriceMode) || 'all',
+      customPrices: sanitizeCustomPrices(data.customPrices),
+      autoGrosirByInfoUnit: Boolean(data.autoGrosirByInfoUnit),
+      excelPassword: sanitizeExcelPassword(data.excelPassword),
       showStock: Boolean(data.showStock),
       active: Boolean(data.active),
       createdAt: data.createdAt,
@@ -157,6 +185,9 @@ export async function listSellerCatalogs(ownerUid: string): Promise<BuyerCatalog
         allowedBrands: Array.isArray(data.allowedBrands) ? data.allowedBrands : [],
         allowedCount: typeof data.allowedCount === 'number' ? data.allowedCount : 0,
         priceMode: (data.priceMode as BuyerPriceMode) || 'all',
+        customPrices: sanitizeCustomPrices(data.customPrices),
+        autoGrosirByInfoUnit: Boolean(data.autoGrosirByInfoUnit),
+        excelPassword: sanitizeExcelPassword(data.excelPassword),
         showStock: Boolean(data.showStock),
         active: Boolean(data.active),
         createdAt: data.createdAt,
@@ -184,6 +215,9 @@ export async function saveBuyerCatalog(input: BuyerCatalogInput): Promise<BuyerC
   const allowedCategories = sanitizeStringList(input.allowedCategories, 200, 100);
   const allowedBrands = sanitizeStringList(input.allowedBrands, 200, 100);
   const allowedCount = Math.max(0, Math.min(50000, Math.floor(input.allowedCount)));
+  const customPrices = sanitizeCustomPrices(input.customPrices);
+  const autoGrosirByInfoUnit = Boolean(input.autoGrosirByInfoUnit);
+  const excelPassword = sanitizeExcelPassword(input.excelPassword);
 
   const isUpdate = Boolean(input.id && isValidCatalogId(input.id));
   const catalogId = isUpdate ? input.id! : generateCatalogSlug(title);
@@ -201,6 +235,9 @@ export async function saveBuyerCatalog(input: BuyerCatalogInput): Promise<BuyerC
         allowedBrands,
         allowedCount,
         priceMode: input.priceMode,
+        customPrices,
+        autoGrosirByInfoUnit,
+        excelPassword,
         showStock: Boolean(input.showStock),
         active: Boolean(input.active),
         updatedAt: serverTimestamp(),
@@ -220,6 +257,9 @@ export async function saveBuyerCatalog(input: BuyerCatalogInput): Promise<BuyerC
         allowedBrands,
         allowedCount,
         priceMode: input.priceMode,
+        customPrices,
+        autoGrosirByInfoUnit,
+        excelPassword,
         showStock: Boolean(input.showStock),
         active: Boolean(input.active),
         createdAt: serverTimestamp(),
@@ -241,6 +281,9 @@ export async function saveBuyerCatalog(input: BuyerCatalogInput): Promise<BuyerC
     allowedBrands,
     allowedCount,
     priceMode: input.priceMode,
+    customPrices,
+    autoGrosirByInfoUnit,
+    excelPassword,
     showStock: Boolean(input.showStock),
     active: Boolean(input.active),
   };

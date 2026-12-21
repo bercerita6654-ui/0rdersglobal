@@ -44,8 +44,21 @@
         },
         "priceMode": {
           "type": "string",
-          "enum": ["all", "eceran", "grosir", "partai"],
+          "enum": ["all", "eceran", "grosir", "partai", "custom"],
           "description": "Aturan harga yang terlihat oleh pembeli."
+        },
+        "customPrices": {
+          "type": "object",
+          "description": "Peta harga custom per ID/SKU produk saat priceMode = custom (maksimal 5000 entri)."
+        },
+        "autoGrosirByInfoUnit": {
+          "type": "boolean",
+          "description": "Aktifkan perpindahan harga otomatis ke harga grosir saat jumlah beli mencapai syarat pada kolom Info Unit."
+        },
+        "excelPassword": {
+          "type": "string",
+          "description": "Password pengunci lembar Excel (.xlsx) hasil download pembeli. Bawaan: 0000.",
+          "maxLength": 32
         },
         "showStock": {
           "type": "boolean",
@@ -76,6 +89,9 @@
         "allowedBrands",
         "allowedCount",
         "priceMode",
+        "customPrices",
+        "autoGrosirByInfoUnit",
+        "excelPassword",
         "showStock",
         "active",
         "createdAt",

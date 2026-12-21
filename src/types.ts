@@ -29,6 +29,7 @@ export interface CartItem {
   priceTier: 'eceran' | 'grosir' | 'partai' | 'custom';
   customPrice: number;
   note: string;
+  autoGrosirApplied?: boolean;
 }
 
 export interface HistoryItem {
@@ -43,7 +44,7 @@ export interface HistoryItem {
 }
 
 export type BuyerAccessMode = 'all' | 'filter' | 'selected';
-export type BuyerPriceMode = 'all' | 'eceran' | 'grosir' | 'partai';
+export type BuyerPriceMode = 'all' | 'eceran' | 'grosir' | 'partai' | 'custom';
 
 export interface BuyerCatalog {
   id: string;
@@ -56,6 +57,9 @@ export interface BuyerCatalog {
   allowedBrands: string[];
   allowedCount: number;
   priceMode: BuyerPriceMode;
+  customPrices: Record<string, number>;
+  autoGrosirByInfoUnit: boolean;
+  excelPassword: string;
   showStock: boolean;
   active: boolean;
   createdAt?: unknown;

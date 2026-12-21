@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, Check, FileSpreadsheet, Copy, CheckCircle, User, Phone, StickyNote } from 'lucide-react';
+import { Check, FileSpreadsheet, Copy, CheckCircle, User, Phone, StickyNote, Lock, Sparkles } from 'lucide-react';
 import { CartItem } from '../types';
 import { formatNumber, formatRupiah } from '../utils/helpers';
 
@@ -11,7 +11,10 @@ interface CheckoutModalProps {
   customerNote: string;
   cart: CartItem[];
   total: number;
-  onDownloadExcel: () => void;
+  getItemPrice: (item: CartItem) => number;
+  getItemTierLabel: (item: CartItem) => string;
+  isExcelLocked?: boolean;
+  onDownloadExcel: () => Promise<void> | void;
   onCopyAndSave: (onSuccess: () => void) => void;
 }
 
@@ -23,10 +26,14 @@ export default function CheckoutModal({
   customerNote,
   cart,
   total,
+  getItemPrice,
+  getItemTierLabel,
+  isExcelLocked = false,
   onDownloadExcel,
   onCopyAndSave
 }: CheckoutModalProps) {
   const [copied, setCopied] = useState(false);
+  const [downloadingExcel, setDownloadingExcel] = useState(false);
 
   if (!isOpen) return null;
 
@@ -40,11 +47,14 @@ export default function CheckoutModal({
     });
   };
 
-  const getItemPrice = (item: CartItem): number => {
-    if (item.priceTier === 'custom') {
-      return item.customPrice;
+  const handleExcelClick = async () => {
+    if (downloadingExcel) return;
+    setDownloadingExcel(true);
+    try {
+      await onDownloadExcel();
+    } finally {
+      setDownloadingExcel(false);
     }
-    return item.product.harga[item.priceTier] || 0;
   };
 
   return (
@@ -90,11 +100,19 @@ export default function CheckoutModal({
           <div className="space-y-3 mb-6 bg-gray-50/50 p-3 rounded-xl border border-gray-100">
             {cart.map((item, idx) => {
               const price = getItemPrice(item);
+              const tierLabel = getItemTierLabel(item);
               return (
                 <div key={item.product.id} className={`flex justify-between items-start text-sm ${idx !== cart.length - 1 ? 'border-b border-gray-200/60 pb-2 mb-2' : ''}`}>
                   <div className="pr-3 flex-1">
                     <p className="font-bold text-gray-800 leading-tight">{item.qty}x {item.product.nama}</p>
-                    <p className="text-xs text-gray-500 mt-0.5">{item.priceTier.toUpperCase()} @ {formatNumber(price)}</p>
+                    <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                      <p className="text-xs text-gray-500">{tierLabel.toUpperCase()} @ {formatNumber(price)}</p>
+                      {item.autoGrosirApplied && (
+                        <span className="inline-flex items-center gap-0.5 text-[9px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">
+                          <Sparkles className="w-2.5 h-2.5" /> Auto Grosir
+                        </span>
+                      )}
+                    </div>
                     {item.note && (
                       <p className="text-xs text-orange-600 font-medium mt-1">
                         <span className="italic">Catatan:</span> {item.note}
@@ -118,15 +136,26 @@ export default function CheckoutModal({
         <div className="p-5 bg-white flex flex-col gap-3 border-t border-gray-100">
           <div className="grid grid-cols-2 gap-3">
             <button
-              onClick={onDownloadExcel}
-              className="active-tap py-3 bg-primary-50 text-primary-600 border border-primary-200 rounded-xl font-bold hover:bg-primary-100 transition-colors flex flex-col items-center justify-center gap-1"
+              onClick={handleExcelClick}
+              disabled={downloadingExcel}
+              className="active-tap py-3 bg-primary-50 text-primary-700 border border-primary-200 rounded-xl font-bold hover:bg-primary-100 transition-colors flex flex-col items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
             >
-              <FileSpreadsheet className="w-5 h-5" />
-              <span className="text-xs">Download Excel</span>
+              <div className="flex items-center gap-1">
+                <FileSpreadsheet className="w-5 h-5" />
+                {isExcelLocked && <Lock className="w-3.5 h-3.5 text-amber-600" />}
+              </div>
+              <span className="text-xs">
+                {downloadingExcel ? 'Menyiapkan...' : 'Download Excel'}
+              </span>
+              {isExcelLocked && (
+                <span className="text-[9px] font-semibold text-amber-700 leading-none">
+                  Sheet Terkunci (.xlsx)
+                </span>
+              )}
             </button>
             <button
               onClick={handleCopy}
-              className={`active-tap py-3 text-white rounded-xl font-bold transition-all flex flex-col items-center justify-center gap-1 shadow-md ${
+              className={`active-tap py-3 text-white rounded-xl font-bold transition-all flex flex-col items-center justify-center gap-1 shadow-md cursor-pointer ${
                 copied ? 'bg-[#1DA851]' : 'bg-[#25D366] hover:bg-[#1DA851] shadow-[#25D366]/20'
               }`}
             >
@@ -136,7 +165,7 @@ export default function CheckoutModal({
           </div>
           <button
             onClick={onClose}
-            className="active-tap w-full py-3 bg-gray-50 border border-gray-200 rounded-xl font-semibold text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-colors mt-2"
+            className="active-tap w-full py-3 bg-gray-50 border border-gray-200 rounded-xl font-semibold text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-colors mt-2 cursor-pointer"
           >
             Tutup Kembali
           </button>

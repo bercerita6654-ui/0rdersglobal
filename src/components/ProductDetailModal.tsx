@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react';
-import { X, Image as ImageIcon, PlusCircle, StickyNote } from 'lucide-react';
+import { X, Image as ImageIcon, PlusCircle, StickyNote, Sparkles } from 'lucide-react';
 import { Product, BuyerPriceMode } from '../types';
-import { formatRupiah, getGoogleDriveThumbnail } from '../utils/helpers';
+import { formatRupiah, getGoogleDriveThumbnail, parseGrosirThresholdFromInfoUnit } from '../utils/helpers';
 
 interface ProductDetailModalProps {
   product: Product | null;
   onClose: () => void;
   onAddToCart: (id: string) => void;
   priceMode?: BuyerPriceMode;
+  customPrice?: number;
+  autoGrosirEnabled?: boolean;
   showStock?: boolean;
 }
 
@@ -16,6 +18,8 @@ export default function ProductDetailModal({
   onClose,
   onAddToCart,
   priceMode = 'all',
+  customPrice,
+  autoGrosirEnabled = false,
   showStock = true
 }: ProductDetailModalProps) {
   const [imgLoaded, setImgLoaded] = useState(false);
@@ -31,6 +35,12 @@ export default function ProductDetailModal({
   const imgId = product.fotoProdukId || product.gambarStoryId;
   const imgUrl = getGoogleDriveThumbnail(imgId, 640);
   const totalStock = (product.stok.toko || 0) + (product.stok.gudang || 0);
+  const grosirThreshold = autoGrosirEnabled && product.harga.grosir > 0
+    ? parseGrosirThresholdFromInfoUnit(product.infoUnit, product.unit)
+    : null;
+  const resolvedCustomPrice = customPrice !== undefined && customPrice > 0
+    ? customPrice
+    : product.harga.eceran;
 
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-gray-900/60 p-4 backdrop-blur-sm animate-fadeIn">
@@ -106,6 +116,14 @@ export default function ProductDetailModal({
                 </div>
               </div>
             )}
+            {grosirThreshold && (
+              <div className="mt-2.5 bg-emerald-50 border border-emerald-200 p-2.5 rounded-xl flex items-center gap-2 text-xs text-emerald-800 font-bold">
+                <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>
+                  Beli min. {grosirThreshold.minQty} {product.unit || grosirThreshold.targetUnit} otomatis harga Grosir ({formatRupiah(product.harga.grosir)})
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Detail List Harga (mengikuti mode harga link pembeli) */}
@@ -132,6 +150,16 @@ export default function ProductDetailModal({
                   {product.unit && <span className="text-[11px] font-bold text-gray-600">/{product.unit}</span>}
                 </p>
               </div>
+            </div>
+          ) : priceMode === 'custom' ? (
+            <div className="bg-primary-50/60 p-4 rounded-2xl border border-primary-100 text-center">
+              <span className="text-[10px] font-bold text-primary-700 uppercase tracking-wider">
+                Harga Khusus
+              </span>
+              <p className="text-xl font-black text-slate-900 mt-1">
+                {formatRupiah(resolvedCustomPrice)}
+                {product.unit && <span className="text-xs font-bold text-slate-600"> / {product.unit}</span>}
+              </p>
             </div>
           ) : (
             <div className="bg-primary-50/60 p-4 rounded-2xl border border-primary-100 text-center">

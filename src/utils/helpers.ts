@@ -151,3 +151,78 @@ export function getGoogleDriveThumbnail(imgId: string | null | undefined, size: 
   return `https://drive.google.com/thumbnail?id=${imgId}&sz=w${size}`;
 }
 
+export interface GrosirThresholdInfo {
+  minQty: number;
+  targetUnit: string;
+  sourceText: string;
+}
+
+/**
+ * Parse kolom "Info Unit" untuk mendapatkan minimal qty 1 DUS / 1 PAK agar otomatis dapat harga Grosir.
+ * Mendukung format tunggal maupun berantai:
+ * - "1 DUS = 36 ROLL" -> { minQty: 36, targetUnit: "ROLL" }
+ * - "1 DUS = 80 BOX" -> { minQty: 80, targetUnit: "BOX" }
+ * - "1 DUS = 4 BOX, 1 BOX = 12 SET" -> { minQty: 48, targetUnit: "SET" } (atau 4 jika productUnit === "BOX")
+ * - "1 ROLL" / "1 SET" -> null
+ */
+export function parseGrosirThresholdFromInfoUnit(
+  infoUnit: string | null | undefined,
+  productUnit?: string | null
+): GrosirThresholdInfo | null {
+  if (!infoUnit || !infoUnit.includes('=')) return null;
+  const cleanInfo = infoUnit.trim();
+  const normalizedProductUnit = (productUnit || '').trim().toUpperCase();
+
+  // Split chained definitions like "1 DUS = 4 BOX, 1 BOX = 12 SET"
+  const parts = cleanInfo.split(/[,;/\n]+/).map((s) => s.trim()).filter(Boolean);
+  interface ConvPair {
+    fromQty: number;
+    fromUnit: string;
+    toQty: number;
+    toUnit: string;
+  }
+
+  const pairs: ConvPair[] = [];
+  for (const part of parts) {
+    const match = part.match(/(\d+(?:[.,]\d+)?)\s*([A-Za-z]+)\s*=\s*(\d+(?:[.,]\d+)?)\s*([A-Za-z]+)/);
+    if (match) {
+      const fromQty = parseFloat(match[1].replace(',', '.'));
+      const fromUnit = match[2].toUpperCase();
+      const toQty = parseFloat(match[3].replace(',', '.'));
+      const toUnit = match[4].toUpperCase();
+      if (fromQty > 0 && toQty > 0) {
+        pairs.push({ fromQty, fromUnit, toQty, toUnit });
+      }
+    }
+  }
+
+  if (pairs.length === 0) return null;
+
+  // Compute multiplier starting from the first (largest) unit in the chain
+  let currentQty = pairs[0].toQty / pairs[0].fromQty;
+  let currentUnit = pairs[0].toUnit;
+
+  // If the product's unit matches the first conversion target directly, stop there
+  if (normalizedProductUnit && currentUnit === normalizedProductUnit) {
+    const minQty = Math.round(currentQty);
+    return minQty > 1 ? { minQty, targetUnit: currentUnit, sourceText: cleanInfo } : null;
+  }
+
+  // Otherwise follow chained conversions (e.g., DUS -> BOX -> SET)
+  for (let i = 1; i < pairs.length; i++) {
+    const next = pairs[i];
+    if (next.fromUnit === currentUnit) {
+      currentQty = currentQty * (next.toQty / next.fromQty);
+      currentUnit = next.toUnit;
+      if (normalizedProductUnit && currentUnit === normalizedProductUnit) {
+        break;
+      }
+    }
+  }
+
+  const finalQty = Math.round(currentQty);
+  if (finalQty > 1) {
+    return { minQty: finalQty, targetUnit: currentUnit, sourceText: cleanInfo };
+  }
+  return null;
+}

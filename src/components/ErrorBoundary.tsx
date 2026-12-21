@@ -36,9 +36,14 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <h2 className="font-extrabold text-lg text-slate-900 mb-2">
               Terjadi Gangguan
             </h2>
-            <p className="text-xs text-slate-500 mb-5 break-words leading-relaxed">
+            <p className="text-xs text-slate-500 mb-3 break-words leading-relaxed">
               Aplikasi mengalami kesalahan tak terduga. Silakan muat ulang halaman.
             </p>
+            {this.state.message && (
+              <p className="text-[11px] font-mono text-red-700 bg-red-50 border border-red-100 rounded-xl px-3 py-2 mb-5 break-words text-left max-h-28 overflow-y-auto">
+                {this.state.message}
+              </p>
+            )}
             <button
               type="button"
               onClick={() => window.location.reload()}

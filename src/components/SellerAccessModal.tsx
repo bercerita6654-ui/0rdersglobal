@@ -25,6 +25,9 @@ import {
   ToggleLeft,
   ToggleRight,
   Lock,
+  Sparkles,
+  FileSpreadsheet,
+  Percent,
 } from 'lucide-react';
 import {
   Product,
@@ -67,6 +70,7 @@ const PRICE_MODE_LABELS: Record<BuyerPriceMode, string> = {
   eceran: 'Hanya Eceran',
   grosir: 'Hanya Grosir',
   partai: 'Hanya Partai',
+  custom: 'Custom (Atur Sendiri)',
 };
 
 const ACCESS_MODE_LABELS: Record<BuyerAccessMode, string> = {
@@ -105,8 +109,17 @@ export default function SellerAccessModal({
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set());
   const [selectedBrands, setSelectedBrands] = useState<Set<string>>(new Set());
   const [priceMode, setPriceMode] = useState<BuyerPriceMode>('all');
+  const [customPrices, setCustomPrices] = useState<Record<string, number>>({});
+  const [autoGrosirByInfoUnit, setAutoGrosirByInfoUnit] = useState(true);
+  const [excelPassword, setExcelPassword] = useState('0000');
   const [showStock, setShowStock] = useState(false);
   const [active, setActive] = useState(true);
+
+  // Bulk custom price helpers
+  const [bulkBaseTier, setBulkBaseTier] = useState<'eceran' | 'grosir' | 'partai'>('eceran');
+  const [bulkPercent, setBulkPercent] = useState('0');
+  const [customPriceSearch, setCustomPriceSearch] = useState('');
+  const [customPricePage, setCustomPricePage] = useState(1);
 
   // Picker filters inside edit view
   const [pickerSearch, setPickerSearch] = useState('');
@@ -161,6 +174,13 @@ export default function SellerAccessModal({
     setSelectedCategories(new Set());
     setSelectedBrands(new Set());
     setPriceMode('all');
+    setCustomPrices({});
+    setAutoGrosirByInfoUnit(true);
+    setExcelPassword('0000');
+    setBulkBaseTier('eceran');
+    setBulkPercent('0');
+    setCustomPriceSearch('');
+    setCustomPricePage(1);
     setShowStock(false);
     setActive(true);
     setPickerSearch('');
@@ -186,6 +206,13 @@ export default function SellerAccessModal({
     setSelectedCategories(new Set(cat.allowedCategories || []));
     setSelectedBrands(new Set(cat.allowedBrands || []));
     setPriceMode(cat.priceMode);
+    setCustomPrices({ ...(cat.customPrices || {}) });
+    setAutoGrosirByInfoUnit(Boolean(cat.autoGrosirByInfoUnit));
+    setExcelPassword(cat.excelPassword || '0000');
+    setBulkBaseTier('eceran');
+    setBulkPercent('0');
+    setCustomPriceSearch('');
+    setCustomPricePage(1);
     setShowStock(cat.showStock);
     setActive(cat.active);
     setPickerSearch('');
@@ -289,6 +316,69 @@ export default function SellerAccessModal({
     );
   }, [products, accessMode, selectedProductIds, selectedCategories, selectedBrands]);
 
+  const allowedProductsForCustomPrice = useMemo(() => {
+    if (accessMode === 'all') return products;
+    if (accessMode === 'filter') {
+      if (selectedCategories.size === 0 && selectedBrands.size === 0) return [];
+      return products.filter((p) => {
+        const catMatch = selectedCategories.size === 0 || selectedCategories.has(p.kategori);
+        const brandMatch = selectedBrands.size === 0 || selectedBrands.has(p.merk);
+        return catMatch && brandMatch;
+      });
+    }
+    return products.filter((p) => selectedProductIds.has(p.id) || selectedProductIds.has(p.sku));
+  }, [products, accessMode, selectedProductIds, selectedCategories, selectedBrands]);
+
+  const filteredCustomPriceProducts = useMemo(() => {
+    const words = customPriceSearch.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return allowedProductsForCustomPrice;
+    return allowedProductsForCustomPrice.filter((p) => {
+      const hay = `${p.nama} ${p.sku} ${p.merk} ${p.kategori}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+  }, [allowedProductsForCustomPrice, customPriceSearch]);
+
+  const customPriceTotalPages = Math.max(1, Math.ceil(filteredCustomPriceProducts.length / PICKER_PAGE_SIZE));
+  const paginatedCustomPriceProducts = useMemo(() => {
+    const start = (customPricePage - 1) * PICKER_PAGE_SIZE;
+    return filteredCustomPriceProducts.slice(start, start + PICKER_PAGE_SIZE);
+  }, [filteredCustomPriceProducts, customPricePage]);
+
+  const updateSingleCustomPrice = (productId: string, rawVal: string) => {
+    setCustomPrices((prev) => {
+      const next = { ...prev };
+      if (rawVal.trim() === '') {
+        delete next[productId];
+      } else {
+        const parsed = parseInt(rawVal.replace(/[^0-9]/g, ''), 10);
+        if (!isNaN(parsed) && parsed >= 0) {
+          next[productId] = parsed;
+        }
+      }
+      return next;
+    });
+  };
+
+  const applyBulkCustomPrice = () => {
+    if (allowedProductsForCustomPrice.length === 0) {
+      showToast('Belum ada produk yang dipilih untuk diatur harganya.', 'error');
+      return;
+    }
+    const pct = parseFloat(bulkPercent.replace(',', '.'));
+    const multiplier = Number.isFinite(pct) ? 1 + pct / 100 : 1;
+    setCustomPrices((prev) => {
+      const next = { ...prev };
+      for (const p of allowedProductsForCustomPrice) {
+        const basePrice = p.harga[bulkBaseTier] || p.harga.eceran || 0;
+        next[p.id] = Math.max(0, Math.round(basePrice * multiplier));
+      }
+      return next;
+    });
+    const tierText = bulkBaseTier === 'eceran' ? 'Eceran' : bulkBaseTier === 'grosir' ? 'Grosir' : 'Partai';
+    const pctLabel = Number.isFinite(pct) && pct !== 0 ? ` (${pct > 0 ? '+' : ''}${pct}%)` : '';
+    showToast(`Harga custom diterapkan ke ${allowedProductsForCustomPrice.length} produk dari ${tierText}${pctLabel}.`, 'success');
+  };
+
   const filteredCats = useMemo(() => {
     const q = catFilterText.toLowerCase().trim();
     return availableCategories.filter((c) => !q || c.toLowerCase().includes(q));
@@ -373,6 +463,21 @@ export default function SellerAccessModal({
       return;
     }
 
+    // Only keep customPrices for allowed products when priceMode is 'custom'
+    const payloadCustomPrices: Record<string, number> = {};
+    if (priceMode === 'custom') {
+      const allowedSet = new Set(allowedProductsForCustomPrice.map((p) => p.id));
+      let count = 0;
+      for (const [k, v] of Object.entries(customPrices)) {
+        if (count >= 5000) break;
+        const numVal = Number(v);
+        if (allowedSet.has(k) && Number.isFinite(numVal) && numVal >= 0) {
+          payloadCustomPrices[k] = Math.round(numVal);
+          count++;
+        }
+      }
+    }
+
     setSaving(true);
     try {
       const saved = await saveBuyerCatalog({
@@ -385,6 +490,9 @@ export default function SellerAccessModal({
         allowedBrands: accessMode === 'filter' ? Array.from(selectedBrands) : [],
         allowedCount: liveAllowedCount,
         priceMode,
+        customPrices: payloadCustomPrices,
+        autoGrosirByInfoUnit,
+        excelPassword: excelPassword.trim() || '0000',
         showStock,
         active,
       });
@@ -626,6 +734,14 @@ export default function SellerAccessModal({
                               <span className="bg-slate-100 px-2 py-0.5 rounded-md">
                                 Stok: {cat.showStock ? 'Angka Asli' : 'Tersedia/Habis'}
                               </span>
+                              {cat.autoGrosirByInfoUnit && (
+                                <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-md">
+                                  <Sparkles className="w-3 h-3" /> Auto Grosir Info Unit
+                                </span>
+                              )}
+                              <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-md">
+                                <Lock className="w-3 h-3" /> Excel Terkunci
+                              </span>
                             </div>
 
                             <div className="flex items-center gap-2 pt-1">
@@ -775,6 +891,7 @@ export default function SellerAccessModal({
                     <option value="eceran">Hanya Harga Eceran</option>
                     <option value="grosir">Hanya Harga Grosir</option>
                     <option value="partai">Hanya Harga Partai</option>
+                    <option value="custom">Harga Custom (Atur Sendiri)</option>
                   </select>
                 </div>
 
@@ -812,6 +929,56 @@ export default function SellerAccessModal({
                     <span>{active ? 'Aktif (Bisa Dibuka)' : 'Nonaktif (Ditutup)'}</span>
                     {active ? <ToggleRight className="w-5 h-5" /> : <ToggleLeft className="w-5 h-5" />}
                   </button>
+                </div>
+              </div>
+
+              {/* Auto Grosir & Locked Excel Settings */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50/80 border border-slate-200 rounded-2xl p-3">
+                <div className="space-y-1">
+                  <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                    Auto Harga Grosir sesuai Info Unit
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setAutoGrosirByInfoUnit(!autoGrosirByInfoUnit)}
+                    className={`w-full px-3 py-2 text-xs font-bold border rounded-xl flex items-center justify-between cursor-pointer transition-colors ${
+                      autoGrosirByInfoUnit
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <span>{autoGrosirByInfoUnit ? 'Aktif (Otomatis)' : 'Nonaktif'}</span>
+                    {autoGrosirByInfoUnit ? (
+                      <ToggleRight className="w-5 h-5 text-emerald-600" />
+                    ) : (
+                      <ToggleLeft className="w-5 h-5 text-slate-400" />
+                    )}
+                  </button>
+                  <p className="text-[10px] text-slate-500 leading-snug">
+                    Contoh: Info Unit <strong>1 DUS = 36 ROLL</strong> → checkout ≥ 36 ROLL otomatis harga Grosir.
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-amber-600" />
+                    Password Kunci Excel Pembeli (.xlsx)
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={excelPassword}
+                      onChange={(e) => setExcelPassword(e.target.value)}
+                      placeholder="0000"
+                      className="w-full pl-8 pr-3 py-2 text-xs font-mono font-bold bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary-400/30 focus:border-primary-500 outline-none"
+                    />
+                  </div>
+                  <p className="text-[10px] text-slate-500 leading-snug">
+                    Sheet Excel hasil download pembeli otomatis terkunci dari edit (bawaan: <strong>0000</strong>).
+                  </p>
                 </div>
               </div>
 
@@ -1123,6 +1290,138 @@ export default function SellerAccessModal({
                   <p>
                     Pembeli dengan link ini dapat melihat seluruh <strong>{products.length}</strong> produk yang ada di katalog.
                   </p>
+                </div>
+              )}
+
+              {/* Custom Buyer Price Editor */}
+              {priceMode === 'custom' && (
+                <div className="rounded-2xl border border-primary-200 bg-primary-50/40 p-3 sm:p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-extrabold text-primary-900">
+                        Atur Harga Custom Pembeli
+                      </h4>
+                      <p className="text-[11px] text-slate-600">
+                        Produk yang dikosongkan akan memakai harga Eceran. Pembeli hanya melihat harga custom yang diatur di sini.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Quick Bulk Helper */}
+                  <div className="bg-white border border-primary-100 rounded-xl p-2.5 flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-700">Isi Cepat:</span>
+                    <select
+                      value={bulkBaseTier}
+                      onChange={(e) => setBulkBaseTier(e.target.value as 'eceran' | 'grosir' | 'partai')}
+                      className="text-xs font-bold border border-slate-200 rounded-lg px-2 py-1 bg-slate-50 outline-none cursor-pointer"
+                    >
+                      <option value="eceran">Dari Eceran</option>
+                      <option value="grosir">Dari Grosir</option>
+                      <option value="partai">Dari Partai</option>
+                    </select>
+                    <div className="flex items-center border border-slate-200 rounded-lg bg-slate-50 overflow-hidden">
+                      <Percent className="w-3 h-3 text-slate-400 ml-2" />
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={bulkPercent}
+                        onChange={(e) => setBulkPercent(e.target.value)}
+                        placeholder="0"
+                        className="w-16 px-1.5 py-1 text-xs font-bold bg-transparent outline-none text-slate-800"
+                        title="Markup (+) atau Diskon (-) dalam persen"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={applyBulkCustomPrice}
+                      className="active-tap px-3 py-1.5 rounded-lg bg-primary-400 hover:bg-primary-500 text-primary-950 font-bold text-[11px] cursor-pointer"
+                    >
+                      Terapkan ke {allowedProductsForCustomPrice.length} Produk
+                    </button>
+                  </div>
+
+                  {/* Search */}
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={customPriceSearch}
+                      onChange={(e) => {
+                        setCustomPriceSearch(e.target.value);
+                        setCustomPricePage(1);
+                      }}
+                      placeholder="Cari produk untuk diatur harga custom..."
+                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:border-primary-500"
+                    />
+                  </div>
+
+                  {/* List of allowed products with price input */}
+                  <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-72 overflow-y-auto custom-scrollbar">
+                    {paginatedCustomPriceProducts.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-slate-400">
+                        Pilih produk di atas terlebih dahulu untuk mengatur harga custom.
+                      </div>
+                    ) : (
+                      paginatedCustomPriceProducts.map((p) => {
+                        const val = customPrices[p.id];
+                        return (
+                          <div key={p.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[10px] font-bold text-primary-700 bg-primary-50 px-1.5 py-0.5 rounded">
+                                  {p.sku}
+                                </span>
+                                <span className="text-xs font-bold text-slate-800 truncate">{p.nama}</span>
+                              </div>
+                              <div className="text-[10px] text-slate-500 mt-0.5">
+                                Ecr: {formatRupiah(p.harga.eceran)} • Grs: {formatRupiah(p.harga.grosir)} • Prt: {formatRupiah(p.harga.partai)}
+                              </div>
+                            </div>
+                            <div className="flex items-center bg-slate-50 border border-slate-200 rounded-lg overflow-hidden focus-within:border-primary-500 focus-within:ring-1 focus-within:ring-primary-400 shrink-0 w-28 sm:w-32">
+                              <span className="text-[10px] font-bold text-slate-500 px-1.5 bg-slate-100 border-r border-slate-200 py-1.5">
+                                Rp
+                              </span>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                value={val !== undefined ? val : ''}
+                                onChange={(e) => updateSingleCustomPrice(p.id, e.target.value)}
+                                placeholder={String(p.harga.eceran || 0)}
+                                className="w-full px-1.5 py-1 text-xs font-bold text-slate-900 bg-transparent outline-none"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {customPriceTotalPages > 1 && (
+                    <div className="flex items-center justify-between text-xs text-slate-600">
+                      <span>
+                        Halaman <strong>{customPricePage}</strong> / {customPriceTotalPages}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={customPricePage <= 1}
+                          onClick={() => setCustomPricePage((p) => Math.max(1, p - 1))}
+                          className="p-1.5 rounded-lg bg-white border border-slate-200 disabled:opacity-40 cursor-pointer"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={customPricePage >= customPriceTotalPages}
+                          onClick={() => setCustomPricePage((p) => Math.min(customPriceTotalPages, p + 1))}
+                          className="p-1.5 rounded-lg bg-white border border-slate-200 disabled:opacity-40 cursor-pointer"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

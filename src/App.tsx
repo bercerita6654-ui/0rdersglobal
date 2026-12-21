@@ -36,6 +36,7 @@ import {
   ArrowLeft,
   ShieldCheck,
   BookOpen,
+  Sparkles,
 } from 'lucide-react';
 
 // Types & Helpers
@@ -50,7 +51,9 @@ import {
   mixColor,
   getFormattedDate,
   getGoogleDriveThumbnail,
+  parseGrosirThresholdFromInfoUnit,
 } from './utils/helpers';
+import { downloadOrderExcel } from './utils/excelExport';
 
 // Firebase & Services
 import { auth, testConnection, onAuthStateChanged, User as FirebaseUser } from './firebase';
@@ -78,10 +81,12 @@ const SHEET_VARIASI_URL =
   'https://docs.google.com/spreadsheets/d/e/2PACX-1vTCxz1GPm7QU9IS1yBiSjvIdNTLUsvvplOCyT_R3XH4O-LuVbHoY_bXn1LTH5lpnlolJ29BhUgEdnFm/pub?gid=2014848858&single=true&output=csv';
 const STORAGE_KEY = 'keranjangKuning_history';
 
-const PRICE_TIER_LABELS: Record<'eceran' | 'grosir' | 'partai', string> = {
+const PRICE_TIER_LABELS: Record<BuyerPriceMode, string> = {
+  all: 'Semua',
   eceran: 'Eceran',
   grosir: 'Grosir',
   partai: 'Partai',
+  custom: 'Harga Khusus',
 };
 
 // Helper to fetch with automatic retry and longer timeout to survive slow mobile connections
@@ -142,6 +147,27 @@ export default function App() {
 
   const effectivePriceMode: BuyerPriceMode = activeBuyerCatalog ? activeBuyerCatalog.priceMode : 'all';
   const effectiveShowStock: boolean = activeBuyerCatalog ? activeBuyerCatalog.showStock : true;
+
+  // Auto Grosir by Info Unit toggle (Seller mode persisted in localStorage; Buyer mode comes from Seller setup)
+  const [sellerAutoGrosir, setSellerAutoGrosir] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('gm_seller_auto_grosir');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('gm_seller_auto_grosir', String(sellerAutoGrosir));
+    } catch {
+      // ignore
+    }
+  }, [sellerAutoGrosir]);
+
+  const effectiveAutoGrosir: boolean = isBuyerMode
+    ? Boolean(activeBuyerCatalog?.autoGrosirByInfoUnit)
+    : sellerAutoGrosir;
 
   // Seller access modal & active seller tab (Katalog PDF only visible in Seller Mode)
   const [sellerAccessOpen, setSellerAccessOpen] = useState(false);
@@ -301,7 +327,7 @@ export default function App() {
         } else {
           setUrlBuyerCatalog(cat);
           setBuyerCatalogNotFound(false);
-          if (cat.priceMode !== 'all') {
+          if (cat.priceMode !== 'all' && cat.priceMode !== 'custom') {
             setGlobalPriceTier(cat.priceMode);
           }
         }
@@ -323,7 +349,7 @@ export default function App() {
   // Apply locked price mode & default grid view when switching preview catalog
   useEffect(() => {
     if (previewBuyerCatalog) {
-      if (previewBuyerCatalog.priceMode !== 'all') {
+      if (previewBuyerCatalog.priceMode !== 'all' && previewBuyerCatalog.priceMode !== 'custom') {
         setGlobalPriceTier(previewBuyerCatalog.priceMode);
       }
       setShopViewMode('grid');
@@ -869,22 +895,118 @@ export default function App() {
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / itemsPerPage));
 
-  // Cart Functions
-  const getItemPrice = (item: CartItem): number => {
-    if (isBuyerMode && effectivePriceMode !== 'all') {
-      return item.product.harga[effectivePriceMode] || 0;
+  // Helper to resolve buyer's custom price for a product
+  const getBuyerCustomPrice = (product: Product): number => {
+    const map = activeBuyerCatalog?.customPrices;
+    if (map) {
+      if (map[product.id] !== undefined && Number.isFinite(map[product.id])) {
+        return map[product.id];
+      }
+      if (map[product.sku] !== undefined && Number.isFinite(map[product.sku])) {
+        return map[product.sku];
+      }
     }
-    if (item.priceTier === 'custom') return item.customPrice;
-    return item.product.harga[item.priceTier] || 0;
+    return product.harga.eceran || 0;
   };
 
+  // Resolve effective price, tier label, and Auto Grosir status dynamically
+  const resolveItemPricing = (
+    item: CartItem
+  ): { price: number; tierLabel: string; autoGrosirApplied: boolean } => {
+    const { product, qty, priceTier, customPrice } = item;
+    const threshold =
+      effectiveAutoGrosir && product.harga.grosir > 0
+        ? parseGrosirThresholdFromInfoUnit(product.infoUnit, product.unit)
+        : null;
+    const meetsGrosir = Boolean(threshold && qty >= threshold.minQty);
+
+    if (isBuyerMode && effectivePriceMode !== 'all') {
+      if (effectivePriceMode === 'custom') {
+        if (meetsGrosir) {
+          return {
+            price: product.harga.grosir,
+            tierLabel: 'Grosir (Auto)',
+            autoGrosirApplied: true,
+          };
+        }
+        return {
+          price: getBuyerCustomPrice(product),
+          tierLabel: 'Harga Khusus',
+          autoGrosirApplied: false,
+        };
+      }
+      if (effectivePriceMode === 'eceran' && meetsGrosir) {
+        return {
+          price: product.harga.grosir,
+          tierLabel: 'Grosir (Auto)',
+          autoGrosirApplied: true,
+        };
+      }
+      return {
+        price: product.harga[effectivePriceMode] || 0,
+        tierLabel: PRICE_TIER_LABELS[effectivePriceMode],
+        autoGrosirApplied: false,
+      };
+    }
+
+    if (priceTier === 'eceran' && meetsGrosir) {
+      return {
+        price: product.harga.grosir,
+        tierLabel: 'Grosir (Auto)',
+        autoGrosirApplied: true,
+      };
+    }
+    if (priceTier === 'custom') {
+      return {
+        price: customPrice,
+        tierLabel: 'Custom',
+        autoGrosirApplied: false,
+      };
+    }
+    return {
+      price: product.harga[priceTier] || 0,
+      tierLabel: PRICE_TIER_LABELS[priceTier],
+      autoGrosirApplied: false,
+    };
+  };
+
+  // Cart Functions
+  const getItemPrice = (item: CartItem): number => resolveItemPricing(item).price;
+  const getItemTierLabel = (item: CartItem): string => resolveItemPricing(item).tierLabel;
+
+  const resolvedCart = useMemo(() => {
+    return cart.map((item) => {
+      const info = resolveItemPricing(item);
+      return {
+        ...item,
+        autoGrosirApplied: info.autoGrosirApplied,
+      };
+    });
+  }, [cart, isBuyerMode, effectivePriceMode, effectiveAutoGrosir, activeBuyerCatalog]);
+
   const cartTotal = useMemo(() => {
-    return cart.reduce((sum, item) => sum + getItemPrice(item) * item.qty, 0);
-  }, [cart, isBuyerMode, effectivePriceMode]);
+    return resolvedCart.reduce((sum, item) => sum + getItemPrice(item) * item.qty, 0);
+  }, [resolvedCart, isBuyerMode, effectivePriceMode, effectiveAutoGrosir, activeBuyerCatalog]);
 
   const cartQty = useMemo(() => {
     return cart.reduce((sum, item) => sum + item.qty, 0);
   }, [cart]);
+
+  const maybeNotifyAutoGrosir = (product: Product, oldQty: number, newQty: number, baseTier: CartItem['priceTier']) => {
+    if (!effectiveAutoGrosir || product.harga.grosir <= 0) return;
+    const isEligibleBase =
+      (isBuyerMode && (effectivePriceMode === 'eceran' || effectivePriceMode === 'custom')) ||
+      (!isBuyerMode || effectivePriceMode === 'all') && baseTier === 'eceran';
+    if (!isEligibleBase) return;
+    const threshold = parseGrosirThresholdFromInfoUnit(product.infoUnit, product.unit);
+    if (!threshold) return;
+    if (oldQty < threshold.minQty && newQty >= threshold.minQty) {
+      showToast(
+        `Qty ≥ ${threshold.minQty} ${product.unit || threshold.targetUnit}! Harga otomatis jadi Grosir (${formatRupiah(product.harga.grosir)})`,
+        'success'
+      );
+    }
+  };
 
   const addToCart = (productId: string) => {
     const product = visibleBaseProducts.find((p) => p.id === productId);
@@ -893,16 +1015,24 @@ export default function App() {
     const existing = cart.find((item) => item.product.id === productId);
     const lockedTier = isBuyerMode && effectivePriceMode !== 'all' ? effectivePriceMode : null;
     const rawSelectedTier = lockedTier || catalogTiers[productId] || globalPriceTier;
-    const selectedTier = isBuyerMode && rawSelectedTier === 'custom' ? 'eceran' : rawSelectedTier;
+    const selectedTier: CartItem['priceTier'] =
+      isBuyerMode && effectivePriceMode !== 'custom' && rawSelectedTier === 'custom'
+        ? 'eceran'
+        : rawSelectedTier;
 
     const selectedCustomPrice =
-      selectedTier === 'custom' && catalogCustomPrices[productId] !== undefined
-        ? catalogCustomPrices[productId]
-        : (selectedTier !== 'custom' ? product.harga[selectedTier] : product.harga.eceran) || 0;
+      isBuyerMode && effectivePriceMode === 'custom'
+        ? getBuyerCustomPrice(product)
+        : selectedTier === 'custom' && catalogCustomPrices[productId] !== undefined
+          ? catalogCustomPrices[productId]
+          : (selectedTier !== 'custom' ? product.harga[selectedTier] : product.harga.eceran) || 0;
 
     if (existing) {
-      setCart(cart.map((item) => (item.product.id === productId ? { ...item, qty: item.qty + 1 } : item)));
+      const nextQty = existing.qty + 1;
+      maybeNotifyAutoGrosir(product, existing.qty, nextQty, existing.priceTier);
+      setCart(cart.map((item) => (item.product.id === productId ? { ...item, qty: nextQty } : item)));
     } else {
+      maybeNotifyAutoGrosir(product, 0, 1, selectedTier);
       setCart([...cart, { product, qty: 1, priceTier: selectedTier, customPrice: selectedCustomPrice, note: '' }]);
     }
   };
@@ -912,6 +1042,7 @@ export default function App() {
     if (item) {
       const newQty = item.qty + delta;
       if (newQty > 0) {
+        maybeNotifyAutoGrosir(item.product, item.qty, newQty, item.priceTier);
         setCart(cart.map((i) => (i.product.id === productId ? { ...i, qty: newQty } : i)));
       } else {
         removeCartItem(productId);
@@ -920,7 +1051,9 @@ export default function App() {
   };
 
   const updateCartQtyManual = (productId: string, val: number) => {
+    const item = cart.find((i) => i.product.id === productId);
     if (val > 0) {
+      if (item) maybeNotifyAutoGrosir(item.product, item.qty, val, item.priceTier);
       setCart(cart.map((i) => (i.product.id === productId ? { ...i, qty: val } : i)));
     } else if (val === 0) {
       removeCartItem(productId);
@@ -1001,7 +1134,7 @@ export default function App() {
       customerName: customerName || 'Tanpa Nama',
       customerPhone,
       customerNote,
-      cart: JSON.parse(JSON.stringify(cart)),
+      cart: JSON.parse(JSON.stringify(resolvedCart)),
       total: cartTotal,
     };
 
@@ -1046,26 +1179,29 @@ export default function App() {
   };
 
   // Export functions
-  const handleDownloadExcel = () => {
-    const name = customerName || 'Pelanggan';
-    let csvContent = 'SKU,Nama Produk,Unit,Qty,Harga,Total,Catatan\n';
-
-    cart.forEach((item) => {
-      const price = getItemPrice(item);
-      const total = price * item.qty;
-      const safeName = `"${item.product.nama.replace(/"/g, '""')}"`;
-      const safeNote = item.note ? `"${item.note.replace(/"/g, '""')}"` : '""';
-      csvContent += `"${item.product.sku}",${safeName},"${item.product.unit}",${item.qty},${price},${total},${safeNote}\n`;
-    });
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Pesanan_${name.replace(/[^a-zA-Z0-9]/g, '_')}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleDownloadExcel = async () => {
+    try {
+      await downloadOrderExcel({
+        customerName,
+        customerPhone,
+        customerNote,
+        catalogTitle: activeBuyerCatalog?.title,
+        cart: resolvedCart,
+        getItemPrice,
+        getItemTierLabel,
+        lockSheet: isBuyerMode,
+        password: activeBuyerCatalog?.excelPassword || '0000',
+      });
+      showToast(
+        isBuyerMode
+          ? 'File Excel (.xlsx) terkunci berhasil diunduh!'
+          : 'File Excel (.xlsx) berhasil diunduh!',
+        'success'
+      );
+    } catch (err) {
+      console.error('Gagal export Excel:', err);
+      showToast('Gagal membuat file Excel. Silakan coba lagi.', 'error');
+    }
   };
 
   const handleCopyAndSave = (onSuccess: () => void) => {
@@ -1077,10 +1213,11 @@ export default function App() {
     orderText += `Nama Customer : ${name}\n\n`;
     orderText += `List Orderan :\n`;
 
-    cart.forEach((item, index) => {
+    resolvedCart.forEach((item, index) => {
       const price = getItemPrice(item);
       const subtotal = price * item.qty;
-      orderText += `${index + 1}. (${item.product.sku}) ${item.product.nama} = ${item.qty} ${item.product.unit} (${formatNumber(price)}) = ${formatNumber(subtotal)}\n`;
+      const autoLabel = item.autoGrosirApplied ? ' [Auto Grosir]' : '';
+      orderText += `${index + 1}. (${item.product.sku}) ${item.product.nama} = ${item.qty} ${item.product.unit} (${formatNumber(price)})${autoLabel} = ${formatNumber(subtotal)}\n`;
       if (item.note) {
         orderText += `    *Catatan: ${item.note}*\n`;
       }
@@ -1571,6 +1708,27 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
+                  {!isBuyerMode && (
+                    <button
+                      type="button"
+                      onClick={() => setSellerAutoGrosir((v) => !v)}
+                      className={`flex items-center gap-1 text-[10px] sm:text-[11px] font-bold px-2 sm:px-2.5 py-1 rounded-lg transition-colors border shadow-2xs active-tap cursor-pointer ${
+                        sellerAutoGrosir
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                      }`}
+                      title="Otomatis pindah ke harga Grosir saat qty mencapai jumlah 1 DUS pada Info Unit"
+                    >
+                      <Sparkles className="w-3 h-3 shrink-0" />
+                      <span>Auto Grosir: {sellerAutoGrosir ? 'ON' : 'OFF'}</span>
+                    </button>
+                  )}
+                  {isBuyerMode && effectiveAutoGrosir && (
+                    <span className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      <Sparkles className="w-3 h-3 shrink-0" />
+                      <span>Auto Grosir Aktif</span>
+                    </span>
+                  )}
                   {stockLastUpdate && (
                     <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 text-slate-600 px-2 py-1 rounded-lg text-[9px] sm:text-[11px] shadow-2xs">
                       <Clock className="w-3 h-3 text-slate-400 shrink-0" />
@@ -1630,7 +1788,7 @@ export default function App() {
                     </select>
                   ) : (
                     <div className="hidden sm:flex items-center px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-primary-50 text-primary-800 border border-primary-200 shrink-0">
-                      Harga {PRICE_TIER_LABELS[effectivePriceMode]}
+                      {effectivePriceMode === 'custom' ? 'Harga Khusus' : `Harga ${PRICE_TIER_LABELS[effectivePriceMode]}`}
                     </div>
                   )}
 
@@ -1694,8 +1852,12 @@ export default function App() {
                 </div>
               ) : (
                 paginatedProducts.map((product) => {
-                  const cartItem = cart.find((i) => i.product.id === product.id);
+                  const cartItem = resolvedCart.find((i) => i.product.id === product.id);
                   const isInCart = Boolean(cartItem);
+                  const grosirThreshold =
+                    effectiveAutoGrosir && product.harga.grosir > 0
+                      ? parseGrosirThresholdFromInfoUnit(product.infoUnit, product.unit)
+                      : null;
 
                   const rawActiveTier = isInCart
                     ? cartItem!.priceTier
@@ -1716,10 +1878,26 @@ export default function App() {
 
                   const renderPriceControl = () => {
                     if (isBuyerMode && effectivePriceMode !== 'all') {
+                      const baseDisplayPrice =
+                        effectivePriceMode === 'custom'
+                          ? getBuyerCustomPrice(product)
+                          : product.harga[effectivePriceMode] || 0;
+                      const isAutoGrosirNow = Boolean(cartItem?.autoGrosirApplied);
+                      const displayPrice = isAutoGrosirNow ? product.harga.grosir : baseDisplayPrice;
+
                       return (
-                        <div className="w-full text-[10px] sm:text-xs font-extrabold text-primary-800 bg-primary-50/70 border border-primary-200 rounded-lg px-2 py-1.5 mb-1.5 truncate text-center">
-                          {formatRupiah(product.harga[effectivePriceMode])}
+                        <div className={`w-full text-[10px] sm:text-xs font-extrabold rounded-lg px-2 py-1.5 mb-1.5 truncate text-center border ${
+                          isAutoGrosirNow
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-primary-50/70 text-primary-800 border-primary-200'
+                        }`}>
+                          {formatRupiah(displayPrice)}
                           {product.unit && <span className="font-semibold text-slate-500"> /{product.unit}</span>}
+                          {isAutoGrosirNow && (
+                            <span className="block text-[8px] font-bold text-emerald-700 leading-tight mt-0.5">
+                              Auto Grosir Aktif
+                            </span>
+                          )}
                         </div>
                       );
                     }
@@ -1796,7 +1974,15 @@ export default function App() {
                           >
                             {product.nama}
                           </h3>
-                          {renderStockInfo(product, false)}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {renderStockInfo(product, false)}
+                            {grosirThreshold && (
+                              <span className="inline-flex items-center gap-0.5 text-[8px] sm:text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                <Sparkles className="w-2.5 h-2.5" />
+                                Min. {grosirThreshold.minQty} {product.unit || grosirThreshold.targetUnit} → Grosir
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         <div className="w-32 sm:w-44 flex flex-col justify-center shrink-0">
@@ -1899,6 +2085,14 @@ export default function App() {
                           {product.nama}
                         </h3>
                         {renderStockInfo(product, true)}
+                        {grosirThreshold && (
+                          <div className="mb-1.5">
+                            <span className="inline-flex items-center gap-0.5 text-[8px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded">
+                              <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                              Min. {grosirThreshold.minQty} → Grosir
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       <div className="w-full mt-auto flex flex-col justify-end">
@@ -2073,8 +2267,9 @@ export default function App() {
                   <p className="text-xs mt-1 text-gray-400">Silakan tambah produk dulu</p>
                 </div>
               ) : (
-                cart.map((item) => {
-                  const price = getItemPrice(item);
+                resolvedCart.map((item) => {
+                  const info = resolveItemPricing(item);
+                  const price = info.price;
                   const subtotal = price * item.qty;
                   return (
                     <div
@@ -2088,13 +2283,24 @@ export default function App() {
                         <Trash2 className="w-4 h-4" />
                       </button>
 
-                      <h4 className="font-bold text-sm text-gray-800 pr-8 leading-snug mb-3">{item.product.nama}</h4>
+                      <h4 className="font-bold text-sm text-gray-800 pr-8 leading-snug mb-2">{item.product.nama}</h4>
 
-                      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3 mt-2">
+                      {info.autoGrosirApplied && (
+                        <div className="mb-2 inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-md">
+                          <Sparkles className="w-3 h-3" />
+                          <span>Otomatis Harga Grosir (Info Unit)</span>
+                        </div>
+                      )}
+
+                      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3 mt-1">
                         <div className="flex-1 w-full space-y-2">
                           {isBuyerMode && effectivePriceMode !== 'all' ? (
-                            <div className="w-full text-xs font-bold border border-primary-200 rounded-lg py-2 px-2.5 bg-primary-50/70 text-primary-900">
-                              Harga {PRICE_TIER_LABELS[effectivePriceMode]} ({formatRupiah(price)})
+                            <div className={`w-full text-xs font-bold border rounded-lg py-2 px-2.5 ${
+                              info.autoGrosirApplied
+                                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+                                : 'border-primary-200 bg-primary-50/70 text-primary-900'
+                            }`}>
+                              {info.tierLabel} ({formatRupiah(price)})
                             </div>
                           ) : (
                             <>
@@ -2302,8 +2508,11 @@ export default function App() {
         customerName={customerName}
         customerPhone={customerPhone}
         customerNote={customerNote}
-        cart={cart}
+        cart={resolvedCart}
         total={cartTotal}
+        getItemPrice={getItemPrice}
+        getItemTierLabel={getItemTierLabel}
+        isExcelLocked={isBuyerMode}
         onDownloadExcel={handleDownloadExcel}
         onCopyAndSave={handleCopyAndSave}
       />
@@ -2324,6 +2533,12 @@ export default function App() {
           showToast('Berhasil ditambahkan ke keranjang!', 'success');
         }}
         priceMode={effectivePriceMode}
+        customPrice={
+          selectedProductDetail && isBuyerMode && effectivePriceMode === 'custom'
+            ? getBuyerCustomPrice(selectedProductDetail)
+            : undefined
+        }
+        autoGrosirEnabled={effectiveAutoGrosir}
         showStock={effectiveShowStock}
       />
 
