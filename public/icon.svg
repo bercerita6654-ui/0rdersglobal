@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#FFFF00" stroke="#111827" stroke-width="20"/>
+  <text x="256" y="218" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-size="112" font-weight="900" fill="#0000EE" letter-spacing="2">GM</text>
+  <rect x="64" y="256" width="384" height="54" rx="12" fill="#0000EE"/>
+  <text x="256" y="294" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-size="32" font-weight="900" fill="#FFFFFF" letter-spacing="1">GLOBAL MART</text>
+  <text x="256" y="362" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-size="24" font-weight="900" fill="#EE0000" letter-spacing="1">ALAT TULIS KANTOR</text>
+  <text x="256" y="394" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-size="24" font-weight="900" fill="#EE0000" letter-spacing="1">&amp; SEKOLAH</text>
+</svg>

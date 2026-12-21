@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ShoppingCart } from 'lucide-react';
 
 interface GlobalMartLogoProps {
   className?: string;
@@ -10,13 +11,22 @@ export const GlobalMartLogo: React.FC<GlobalMartLogoProps> = ({
   variant = 'full' 
 }) => {
   const gifUrl = "https://lottie.host/bc8f3db1-1bac-476d-b41e-8d96a9557932/EGztHdMO4m.gif";
+  const [imgError, setImgError] = useState(false);
 
   const renderIcon = () => {
+    if (imgError) {
+      return (
+        <div className="h-7 w-7 sm:h-9 sm:w-9 rounded-lg bg-primary-400 border border-slate-900 flex items-center justify-center text-slate-900 shadow-2xs">
+          <ShoppingCart className="w-4 h-4 sm:w-5 sm:h-5" />
+        </div>
+      );
+    }
     return (
       <img
         src={gifUrl}
         alt="Yuk belanja"
         loading="eager"
+        onError={() => setImgError(true)}
         className="h-full w-auto object-contain max-h-8 sm:max-h-10"
       />
     );

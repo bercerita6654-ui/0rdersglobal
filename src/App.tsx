@@ -37,6 +37,9 @@ import {
   ShieldCheck,
   BookOpen,
   Sparkles,
+  Wifi,
+  WifiOff,
+  CloudOff,
 } from 'lucide-react';
 
 // Types & Helpers
@@ -72,6 +75,10 @@ import SellerAccessModal from './components/SellerAccessModal';
 import SellerCatalogBuilder from './components/SellerCatalogBuilder';
 import AddUnitModal from './components/AddUnitModal';
 import { GlobalMartLogo } from './components/GlobalMartLogo';
+import { OfflineModeModal } from './components/OfflineModeModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 
 const SHEET_STOCK_LIST_URL =
   'https://docs.google.com/spreadsheets/d/e/2PACX-1vTCxz1GPm7QU9IS1yBiSjvIdNTLUsvvplOCyT_R3XH4O-LuVbHoY_bXn1LTH5lpnlolJ29BhUgEdnFm/pub?gid=1564332470&single=true&output=csv';
@@ -170,6 +177,42 @@ export default function App() {
   const effectiveAutoGrosir: boolean = isBuyerMode
     ? Boolean(activeBuyerCatalog?.autoGrosirByInfoUnit)
     : sellerAutoGrosir;
+
+  // Online/Offline & Manual Offline Mode state
+  const isOnline = useOnlineStatus();
+  const [forceOfflineMode, setForceOfflineMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gm_force_offline_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const forceOfflineModeRef = useRef(forceOfflineMode);
+  useEffect(() => {
+    forceOfflineModeRef.current = forceOfflineMode;
+    try {
+      localStorage.setItem('gm_force_offline_mode', String(forceOfflineMode));
+    } catch {
+      // ignore
+    }
+  }, [forceOfflineMode]);
+
+  const [offlineModalOpen, setOfflineModalOpen] = useState(false);
+  const [offlineSavedAt, setOfflineSavedAt] = useState<string>(() => {
+    try {
+      return localStorage.getItem('gm_offline_saved_at') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [buyerCatalogCacheReady, setBuyerCatalogCacheReady] = useState<boolean>(() => {
+    if (!buyerIdFromUrl) return false;
+    try {
+      return Boolean(localStorage.getItem(`gm_offline_buyer_catalog_${buyerIdFromUrl}`));
+    } catch {
+      return false;
+    }
+  });
 
   // Seller access modal & active seller tab (Katalog PDF only visible in Seller Mode)
   const [sellerAccessOpen, setSellerAccessOpen] = useState(false);
@@ -314,10 +357,46 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Load Buyer Catalog configuration when ?pembeli=<id> is in URL
+  // Load Buyer Catalog configuration when ?pembeli=<id> is in URL (with offline cache fallback)
   useEffect(() => {
     if (!buyerIdFromUrl) return;
     let cancelled = false;
+    const cacheKey = `gm_offline_buyer_catalog_${buyerIdFromUrl}`;
+
+    const loadCachedBuyerCatalog = (): BuyerCatalog | null => {
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as BuyerCatalog;
+        if (parsed && parsed.id && parsed.active) return parsed;
+      } catch {
+        // ignore
+      }
+      return null;
+    };
+
+    const applyCatalog = (cat: BuyerCatalog) => {
+      setUrlBuyerCatalog(cat);
+      setBuyerCatalogNotFound(false);
+      if (cat.priceMode !== 'all' && cat.priceMode !== 'custom') {
+        setGlobalPriceTier(cat.priceMode);
+      }
+    };
+
+    // If manually offline or no internet, immediately use cached buyer catalog
+    if (forceOfflineModeRef.current || !navigator.onLine) {
+      const cached = loadCachedBuyerCatalog();
+      if (cached) {
+        applyCatalog(cached);
+        setBuyerCatalogCacheReady(true);
+      } else {
+        setUrlBuyerCatalog(null);
+        setBuyerCatalogNotFound(true);
+      }
+      setBuyerCatalogLoading(false);
+      return;
+    }
+
     setBuyerCatalogLoading(true);
     setBuyerCatalogNotFound(false);
 
@@ -327,18 +406,32 @@ export default function App() {
         if (!cat || !cat.active) {
           setUrlBuyerCatalog(null);
           setBuyerCatalogNotFound(true);
+          try {
+            localStorage.removeItem(cacheKey);
+          } catch {
+            // ignore
+          }
+          setBuyerCatalogCacheReady(false);
         } else {
-          setUrlBuyerCatalog(cat);
-          setBuyerCatalogNotFound(false);
-          if (cat.priceMode !== 'all' && cat.priceMode !== 'custom') {
-            setGlobalPriceTier(cat.priceMode);
+          applyCatalog(cat);
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(cat));
+            setBuyerCatalogCacheReady(true);
+          } catch {
+            // ignore quota errors
           }
         }
       })
       .catch(() => {
         if (cancelled) return;
-        setUrlBuyerCatalog(null);
-        setBuyerCatalogNotFound(true);
+        const cached = loadCachedBuyerCatalog();
+        if (cached) {
+          applyCatalog(cached);
+          setBuyerCatalogCacheReady(true);
+        } else {
+          setUrlBuyerCatalog(null);
+          setBuyerCatalogNotFound(true);
+        }
       })
       .finally(() => {
         if (!cancelled) setBuyerCatalogLoading(false);
@@ -381,13 +474,13 @@ export default function App() {
     }
 
     autoRefreshTimerRef.current = setInterval(() => {
-      if (navigator.onLine && !document.hidden) {
+      if (navigator.onLine && !forceOfflineModeRef.current && !document.hidden) {
         fetchData(true, true);
       }
     }, AUTO_REFRESH_INTERVAL_MS);
 
     const handleVisibilityChange = () => {
-      if (!document.hidden && navigator.onLine) {
+      if (!document.hidden && navigator.onLine && !forceOfflineModeRef.current) {
         const elapsed = Date.now() - lastFetchTimestampRef.current;
         if (elapsed >= AUTO_REFRESH_INTERVAL_MS) {
           fetchData(true, true);
@@ -447,13 +540,65 @@ export default function App() {
     setToast({ message, type });
   };
 
+  const loadCachedProductsFromStorage = (): boolean => {
+    try {
+      const cachedProdStr = localStorage.getItem('gm_offline_products');
+      if (cachedProdStr) {
+        const cachedProds = JSON.parse(cachedProdStr);
+        if (Array.isArray(cachedProds) && cachedProds.length > 0) {
+          setProducts(cachedProds);
+          const cachedCatsStr = localStorage.getItem('gm_offline_categories');
+          const cachedBrandsStr = localStorage.getItem('gm_offline_brands');
+          if (cachedCatsStr) setAllCategories(JSON.parse(cachedCatsStr));
+          if (cachedBrandsStr) setAllBrands(JSON.parse(cachedBrandsStr));
+          return true;
+        }
+      }
+    } catch (cacheErr) {
+      console.error('Gagal memuat cache tersimpan:', cacheErr);
+    }
+    return false;
+  };
+
+  const handleToggleForceOffline = () => {
+    setForceOfflineMode((prev) => {
+      const next = !prev;
+      forceOfflineModeRef.current = next;
+      if (next) {
+        showToast('Mode Offline diaktifkan. Menggunakan data tersimpan di perangkat.', 'success');
+      } else {
+        showToast('Mode Offline dimatikan. Kembali ke mode Online.', 'success');
+        if (navigator.onLine) {
+          setTimeout(() => {
+            fetchData(true, false);
+          }, 100);
+        }
+      }
+      return next;
+    });
+  };
+
   const handleManualRefresh = () => {
     if (isRefreshing) return;
+    if (forceOfflineModeRef.current) {
+      showToast('Mode Offline aktif. Matikan di tombol Offline untuk memuat data terbaru.', 'error');
+      return;
+    }
+    if (!navigator.onLine) {
+      const loaded = loadCachedProductsFromStorage();
+      showToast(
+        loaded
+          ? 'Tidak ada internet. Menampilkan data tersimpan.'
+          : 'Tidak ada koneksi internet dan belum ada data tersimpan.',
+        'error'
+      );
+      return;
+    }
     if (autoRefreshTimerRef.current) {
       clearInterval(autoRefreshTimerRef.current);
     }
     autoRefreshTimerRef.current = setInterval(() => {
-      if (navigator.onLine && !document.hidden) {
+      if (navigator.onLine && !forceOfflineModeRef.current && !document.hidden) {
         fetchData(true, true);
       }
     }, AUTO_REFRESH_INTERVAL_MS);
@@ -462,6 +607,28 @@ export default function App() {
   };
 
   const fetchData = async (refresh = false, isBackground = false) => {
+    // Skip network fetch when offline or manual Offline Mode is enabled
+    if (forceOfflineModeRef.current || !navigator.onLine) {
+      if (isBackground) return;
+      const loaded = loadCachedProductsFromStorage();
+      setLoading(false);
+      setIsRefreshing(false);
+      if (loaded) {
+        setErrorMsg(null);
+        if (refresh) {
+          showToast(
+            forceOfflineModeRef.current
+              ? 'Mode Offline aktif. Menampilkan data tersimpan.'
+              : 'Internet mati. Menampilkan data tersimpan.',
+            'success'
+          );
+        }
+      } else if (products.length === 0) {
+        setErrorMsg('Tidak ada koneksi internet dan belum ada data produk yang tersimpan.');
+      }
+      return;
+    }
+
     lastFetchTimestampRef.current = Date.now();
     if (refresh) {
       setIsRefreshing(true);
@@ -804,6 +971,9 @@ export default function App() {
         localStorage.setItem('gm_offline_products', JSON.stringify(initialProducts));
         localStorage.setItem('gm_offline_categories', JSON.stringify(catsArr));
         localStorage.setItem('gm_offline_brands', JSON.stringify(brandsArr));
+        const savedAtNow = getFormattedDate();
+        localStorage.setItem('gm_offline_saved_at', savedAtNow);
+        setOfflineSavedAt(savedAtNow);
       } catch (e) {
         console.error('Gagal menyimpan cache awal:', e);
       }
@@ -1493,6 +1663,32 @@ export default function App() {
                 <span className="hidden xs:inline">Link Pembeli</span>
               </button>
             )}
+
+            {/* Install App CTA (auto-hides if already installed or unsupported) */}
+            <PWAInstallButton variant="compact" />
+
+            {/* Online / Offline Mode Button */}
+            <button
+              type="button"
+              onClick={() => setOfflineModalOpen(true)}
+              className={`flex items-center gap-1 font-bold p-1.5 sm:px-2.5 sm:py-1.5 rounded-full shadow-2xs border transition-colors active-tap cursor-pointer ${
+                forceOfflineMode || !isOnline
+                  ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+              }`}
+              title="Pengaturan Koneksi & Mode Offline"
+            >
+              {forceOfflineMode ? (
+                <CloudOff className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              ) : isOnline ? (
+                <Wifi className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 animate-pulse" />
+              )}
+              <span className="hidden md:inline text-xs">
+                {forceOfflineMode || !isOnline ? 'Offline' : 'Online'}
+              </span>
+            </button>
 
             {/* Theme Dropdown */}
             <div className="relative">
@@ -2708,6 +2904,41 @@ export default function App() {
           showToast={showToast}
         />
       )}
+      {/* Offline Status Pill */}
+      <OfflineIndicator
+        isOnline={isOnline}
+        forceOfflineMode={forceOfflineMode}
+        onOpenSettings={() => setOfflineModalOpen(true)}
+      />
+
+      {/* Offline Mode & Install Modal */}
+      <OfflineModeModal
+        isOpen={offlineModalOpen}
+        onClose={() => setOfflineModalOpen(false)}
+        isOnline={isOnline}
+        forceOfflineMode={forceOfflineMode}
+        onToggleForceOffline={handleToggleForceOffline}
+        cachedProductCount={products.length}
+        offlineSavedAt={offlineSavedAt}
+        isSyncing={isRefreshing}
+        onSyncNow={async () => {
+          await fetchData(true, false);
+          if (buyerIdFromUrl && navigator.onLine && !forceOfflineModeRef.current) {
+            try {
+              const cat = await fetchBuyerCatalogById(buyerIdFromUrl);
+              if (cat && cat.active) {
+                setUrlBuyerCatalog(cat);
+                localStorage.setItem(`gm_offline_buyer_catalog_${buyerIdFromUrl}`, JSON.stringify(cat));
+                setBuyerCatalogCacheReady(true);
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }}
+        hasBuyerCatalogCached={buyerCatalogCacheReady}
+        isBuyerMode={isBuyerMode}
+      />
     </div>
   );
 }
