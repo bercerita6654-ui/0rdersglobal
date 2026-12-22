@@ -27,6 +27,7 @@ export interface BuyerCatalogInput {
   allowedCount: number;
   priceMode: BuyerPriceMode;
   customPrices?: Record<string, number>;
+  priceMarkup?: number;
   autoGrosirByInfoUnit: boolean;
   excelPassword: string;
   showStock: boolean;
@@ -77,6 +78,12 @@ export function sanitizeCustomPrices(raw: unknown): Record<string, number> {
 export function sanitizeExcelPassword(pw: unknown): string {
   const trimmed = String(pw ?? '0000').trim().slice(0, 32);
   return trimmed || '0000';
+}
+
+export function sanitizePriceMarkup(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.min(10_000_000, Math.round(num));
 }
 
 export function filterProductsByBuyerCatalog(
@@ -146,6 +153,7 @@ export async function fetchBuyerCatalogById(catalogId: string): Promise<BuyerCat
       allowedCount: typeof data.allowedCount === 'number' ? data.allowedCount : 0,
       priceMode: (data.priceMode as BuyerPriceMode) || 'all',
       customPrices: sanitizeCustomPrices(data.customPrices),
+      priceMarkup: sanitizePriceMarkup(data.priceMarkup),
       autoGrosirByInfoUnit: Boolean(data.autoGrosirByInfoUnit),
       excelPassword: sanitizeExcelPassword(data.excelPassword),
       showStock: Boolean(data.showStock),
@@ -186,6 +194,7 @@ export async function listSellerCatalogs(ownerUid: string): Promise<BuyerCatalog
         allowedCount: typeof data.allowedCount === 'number' ? data.allowedCount : 0,
         priceMode: (data.priceMode as BuyerPriceMode) || 'all',
         customPrices: sanitizeCustomPrices(data.customPrices),
+        priceMarkup: sanitizePriceMarkup(data.priceMarkup),
         autoGrosirByInfoUnit: Boolean(data.autoGrosirByInfoUnit),
         excelPassword: sanitizeExcelPassword(data.excelPassword),
         showStock: Boolean(data.showStock),
@@ -216,6 +225,7 @@ export async function saveBuyerCatalog(input: BuyerCatalogInput): Promise<BuyerC
   const allowedBrands = sanitizeStringList(input.allowedBrands, 200, 100);
   const allowedCount = Math.max(0, Math.min(50000, Math.floor(input.allowedCount)));
   const customPrices = sanitizeCustomPrices(input.customPrices);
+  const priceMarkup = sanitizePriceMarkup(input.priceMarkup);
   const autoGrosirByInfoUnit = Boolean(input.autoGrosirByInfoUnit);
   const excelPassword = sanitizeExcelPassword(input.excelPassword);
 
@@ -236,6 +246,7 @@ export async function saveBuyerCatalog(input: BuyerCatalogInput): Promise<BuyerC
         allowedCount,
         priceMode: input.priceMode,
         customPrices,
+        priceMarkup,
         autoGrosirByInfoUnit,
         excelPassword,
         showStock: Boolean(input.showStock),
@@ -258,6 +269,7 @@ export async function saveBuyerCatalog(input: BuyerCatalogInput): Promise<BuyerC
         allowedCount,
         priceMode: input.priceMode,
         customPrices,
+        priceMarkup,
         autoGrosirByInfoUnit,
         excelPassword,
         showStock: Boolean(input.showStock),
@@ -282,6 +294,7 @@ export async function saveBuyerCatalog(input: BuyerCatalogInput): Promise<BuyerC
     allowedCount,
     priceMode: input.priceMode,
     customPrices,
+    priceMarkup,
     autoGrosirByInfoUnit,
     excelPassword,
     showStock: Boolean(input.showStock),

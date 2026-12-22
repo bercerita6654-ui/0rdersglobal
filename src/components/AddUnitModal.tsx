@@ -12,6 +12,7 @@ interface AddUnitModalProps {
   product: Product | null;
   options: UnitAddOption[];
   baseUnitPrice: number;
+  grosirUnitPrice?: number;
   baseTierLabel: string;
   autoGrosirEnabled: boolean;
   canUpgradeToGrosir: boolean;
@@ -24,6 +25,7 @@ export default function AddUnitModal({
   product,
   options,
   baseUnitPrice,
+  grosirUnitPrice,
   baseTierLabel,
   autoGrosirEnabled,
   canUpgradeToGrosir,
@@ -153,7 +155,9 @@ export default function AddUnitModal({
               const willGetAutoGrosir = Boolean(
                 grosirThreshold && projectedTotalQty >= grosirThreshold.minQty
               );
-              const unitPrice = willGetAutoGrosir ? product.harga.grosir : baseUnitPrice;
+              const unitPrice = willGetAutoGrosir
+                ? grosirUnitPrice ?? product.harga.grosir
+                : baseUnitPrice;
               const estSubtotal = unitPrice * totalAddQty;
               const displayLabel = `${multiplier} ${opt.unitName}`;
 

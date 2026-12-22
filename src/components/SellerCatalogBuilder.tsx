@@ -1,7 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { jsPDF } from 'jspdf';
 import {
-  Search,
   BookOpen,
   Image as ImageIcon,
   Check,
@@ -27,6 +26,8 @@ import {
   getGoogleDriveThumbnail,
   extractDriveFileId,
 } from '../utils/helpers';
+import { filterAndRankProducts } from '../utils/searchHelper';
+import { SearchWithSuggestions } from './SearchWithSuggestions';
 
 interface SellerCatalogBuilderProps {
   products: Product[];
@@ -208,22 +209,21 @@ export default function SellerCatalogBuilder({
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   const filteredProducts = useMemo(() => {
-    const words = searchTerm.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const list = products.filter((p) => {
+    const baseList = products.filter((p) => {
       if (onlySelected && !selectedSet.has(p.id)) return false;
       if (selectedCategory && p.kategori !== selectedCategory) return false;
       if (selectedBrand && p.merk !== selectedBrand) return false;
       const totalStock = (p.stok.toko || 0) + (p.stok.gudang || 0);
       if (stockFilter === 'available' && totalStock <= 0) return false;
       if (stockFilter === 'out' && totalStock > 0) return false;
-      if (words.length > 0) {
-        const hay = `${p.nama} ${p.sku} ${p.variasi || ''} ${p.merk}`.toLowerCase();
-        if (!words.every((w) => hay.includes(w))) return false;
-      }
       return true;
     });
 
-    return [...list].sort((a, b) => {
+    if (searchTerm.trim()) {
+      return filterAndRankProducts(baseList, searchTerm);
+    }
+
+    return [...baseList].sort((a, b) => {
       const dateStrA = a.lastUpdateFoto;
       const dateStrB = b.lastUpdateFoto;
       const isNewA = isNewUpdate(dateStrA);
@@ -528,7 +528,7 @@ export default function SellerCatalogBuilder({
       {/* Left: Catalog Filter & Product Grid */}
       <div className="lg:col-span-8 flex flex-col gap-4">
         {/* Controls Card */}
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-2xs p-3 sm:p-4 space-y-3">
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-2xs p-3 sm:p-4 space-y-3 relative z-40">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div className="bg-blue-100 text-blue-700 p-1.5 rounded-lg">
@@ -546,19 +546,38 @@ export default function SellerCatalogBuilder({
           </div>
 
           <div className="flex flex-col sm:flex-row gap-2">
-            <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => {
-                  setSearchTerm(e.target.value);
-                  setCurrentPage(1);
-                }}
-                placeholder="Cari nama produk / SKU / variasi..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-blue-500 outline-none"
-              />
-            </div>
+            <SearchWithSuggestions
+              value={searchTerm}
+              onChange={(val) => {
+                setSearchTerm(val);
+                setCurrentPage(1);
+              }}
+              products={products}
+              categories={availableCategories}
+              brands={availableBrands}
+              placeholder="Cari nama, SKU, merk, kategori, variasi..."
+              inputClassName="w-full pl-8 pr-8 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-blue-500 outline-none"
+              getPrice={(p) => {
+                const t = tiers[p.id] || globalPriceTier;
+                return t === 'custom' ? customPrices[p.id] || 0 : p.harga[t] || 0;
+              }}
+              showStock={true}
+              onSelectCategory={(cat) => {
+                setSelectedCategory(cat);
+                setCurrentPage(1);
+              }}
+              onSelectBrand={(brand) => {
+                setSelectedBrand(brand);
+                setCurrentPage(1);
+              }}
+              onSelectProduct={(p) => {
+                toggleSelect(p.id);
+              }}
+              onQuickAction={(p) => toggleSelect(p.id)}
+              quickActionLabel="Pilih"
+              selectedProductIds={selectedSet}
+              recentStorageKey="gm_recent_searches_catalog"
+            />
 
             <select
               value={selectedCategory}

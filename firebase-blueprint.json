@@ -51,6 +51,10 @@
           "type": "object",
           "description": "Peta harga custom per ID/SKU produk saat priceMode = custom (maksimal 5000 entri)."
         },
+        "priceMarkup": {
+          "type": "integer",
+          "description": "Tambahan nominal up harga (dalam Rupiah) yang otomatis ditambahkan ke harga jual yang tampil pada link pembeli (0 sampai 10000000)."
+        },
         "autoGrosirByInfoUnit": {
           "type": "boolean",
           "description": "Aktifkan perpindahan harga otomatis ke harga grosir saat jumlah beli mencapai syarat pada kolom Info Unit."
@@ -90,6 +94,7 @@
         "allowedCount",
         "priceMode",
         "customPrices",
+        "priceMarkup",
         "autoGrosirByInfoUnit",
         "excelPassword",
         "showStock",

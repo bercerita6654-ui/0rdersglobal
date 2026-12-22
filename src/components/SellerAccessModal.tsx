@@ -110,6 +110,7 @@ export default function SellerAccessModal({
   const [selectedBrands, setSelectedBrands] = useState<Set<string>>(new Set());
   const [priceMode, setPriceMode] = useState<BuyerPriceMode>('all');
   const [customPrices, setCustomPrices] = useState<Record<string, number>>({});
+  const [priceMarkup, setPriceMarkup] = useState<string>('0');
   const [autoGrosirByInfoUnit, setAutoGrosirByInfoUnit] = useState(true);
   const [excelPassword, setExcelPassword] = useState('0000');
   const [showStock, setShowStock] = useState(false);
@@ -175,6 +176,7 @@ export default function SellerAccessModal({
     setSelectedBrands(new Set());
     setPriceMode('all');
     setCustomPrices({});
+    setPriceMarkup('0');
     setAutoGrosirByInfoUnit(true);
     setExcelPassword('0000');
     setBulkBaseTier('eceran');
@@ -207,6 +209,7 @@ export default function SellerAccessModal({
     setSelectedBrands(new Set(cat.allowedBrands || []));
     setPriceMode(cat.priceMode);
     setCustomPrices({ ...(cat.customPrices || {}) });
+    setPriceMarkup(String(cat.priceMarkup || 0));
     setAutoGrosirByInfoUnit(Boolean(cat.autoGrosirByInfoUnit));
     setExcelPassword(cat.excelPassword || '0000');
     setBulkBaseTier('eceran');
@@ -491,6 +494,7 @@ export default function SellerAccessModal({
         allowedCount: liveAllowedCount,
         priceMode,
         customPrices: payloadCustomPrices,
+        priceMarkup: Math.max(0, Math.min(10_000_000, Math.round(Number(priceMarkup.replace(/[^0-9]/g, '')) || 0))),
         autoGrosirByInfoUnit:
           priceMode === 'eceran' || priceMode === 'all' ? autoGrosirByInfoUnit : false,
         excelPassword: excelPassword.trim() || '0000',
@@ -732,6 +736,11 @@ export default function SellerAccessModal({
                               <span className="bg-slate-100 px-2 py-0.5 rounded-md">
                                 Harga: {PRICE_MODE_LABELS[cat.priceMode]}
                               </span>
+                              {(cat.priceMarkup || 0) > 0 && (
+                                <span className="bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-md">
+                                  Up +{formatRupiah(cat.priceMarkup)}
+                                </span>
+                              )}
                               <span className="bg-slate-100 px-2 py-0.5 rounded-md">
                                 Stok: {cat.showStock ? 'Angka Asli' : 'Tersedia/Habis'}
                               </span>
@@ -933,6 +942,72 @@ export default function SellerAccessModal({
                   </button>
                 </div>
               </div>
+
+              {/* Up Harga (Markup Nominal Rupiah) */}
+              {(() => {
+                const parsedMarkup = Math.max(
+                  0,
+                  Math.min(10_000_000, Math.round(Number(priceMarkup.replace(/[^0-9]/g, '')) || 0))
+                );
+                const exampleBase = 7000;
+                const exampleFinal = exampleBase + parsedMarkup;
+                const presets = [0, 500, 1000, 2000, 5000, 10000];
+                return (
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-3 space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <label className="block text-xs font-extrabold text-indigo-950">
+                          Up Harga Pembeli (+ Nominal Rp)
+                        </label>
+                        <p className="text-[11px] text-indigo-800/80">
+                          Tambahan nominal otomatis ke harga jual yang muncul di link pembeli (isi 0 jika tanpa up harga).
+                        </p>
+                      </div>
+                      <div className="flex items-center bg-white border border-indigo-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-indigo-400/40 shrink-0 w-full sm:w-44">
+                        <span className="bg-indigo-100 text-indigo-800 px-2.5 py-2 text-xs font-extrabold border-r border-indigo-200">
+                          +Rp
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={10000000}
+                          value={priceMarkup}
+                          onFocus={(e) => e.target.select()}
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/[^0-9]/g, '');
+                            setPriceMarkup(cleaned);
+                          }}
+                          placeholder="0"
+                          className="w-full px-2.5 py-2 text-xs font-extrabold text-slate-900 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {presets.map((val) => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setPriceMarkup(String(val))}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+                              parsedMarkup === val
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                            }`}
+                          >
+                            {val === 0 ? 'Tanpa Up (0)' : `+${val.toLocaleString('id-ID')}`}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="text-[11px] font-bold text-indigo-900 bg-white border border-indigo-200/80 px-2.5 py-1 rounded-lg">
+                        Contoh: {formatRupiah(exampleBase)} → <strong>{formatRupiah(exampleFinal)}</strong>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Auto Grosir (khusus harga Eceran) & Locked Excel Settings */}
               <div

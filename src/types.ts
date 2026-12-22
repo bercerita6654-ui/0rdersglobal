@@ -58,6 +58,7 @@ export interface BuyerCatalog {
   allowedCount: number;
   priceMode: BuyerPriceMode;
   customPrices: Record<string, number>;
+  priceMarkup: number;
   autoGrosirByInfoUnit: boolean;
   excelPassword: string;
   showStock: boolean;

@@ -9,6 +9,7 @@ interface ProductDetailModalProps {
   onAddToCart: (id: string) => void;
   priceMode?: BuyerPriceMode;
   customPrice?: number;
+  priceMarkup?: number;
   autoGrosirEnabled?: boolean;
   showStock?: boolean;
 }
@@ -19,6 +20,7 @@ export default function ProductDetailModal({
   onAddToCart,
   priceMode = 'all',
   customPrice,
+  priceMarkup = 0,
   autoGrosirEnabled = false,
   showStock = true
 }: ProductDetailModalProps) {
@@ -41,9 +43,10 @@ export default function ProductDetailModal({
     product.harga.grosir > 0
       ? parseGrosirThresholdFromInfoUnit(product.infoUnit, product.unit)
       : null;
-  const resolvedCustomPrice = customPrice !== undefined && customPrice > 0
-    ? customPrice
-    : product.harga.eceran;
+  const applyMarkup = (val: number) => (val > 0 ? val + Math.max(0, priceMarkup) : 0);
+  const resolvedCustomPrice = applyMarkup(
+    customPrice !== undefined && customPrice > 0 ? customPrice : product.harga.eceran
+  );
 
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-gray-900/60 p-4 backdrop-blur-sm animate-fadeIn">
@@ -123,7 +126,7 @@ export default function ProductDetailModal({
               <div className="mt-2.5 bg-emerald-50 border border-emerald-200 p-2.5 rounded-xl flex items-center gap-2 text-xs text-emerald-800 font-bold">
                 <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
-                  Beli min. {grosirThreshold.minQty} {product.unit || grosirThreshold.targetUnit} otomatis harga Grosir ({formatRupiah(product.harga.grosir)})
+                  Beli min. {grosirThreshold.minQty} {product.unit || grosirThreshold.targetUnit} otomatis harga Grosir ({formatRupiah(applyMarkup(product.harga.grosir))})
                 </span>
               </div>
             )}
@@ -135,21 +138,21 @@ export default function ProductDetailModal({
               <div className="text-center">
                 <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Eceran</span>
                 <p className="text-sm font-black text-gray-800 mt-0.5">
-                  {formatRupiah(product.harga.eceran)}
+                  {formatRupiah(applyMarkup(product.harga.eceran))}
                   {product.unit && <span className="text-[11px] font-bold text-gray-600">/{product.unit}</span>}
                 </p>
               </div>
               <div className="text-center border-x border-gray-200/80">
                 <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Grosir</span>
                 <p className="text-sm font-black text-gray-800 mt-0.5">
-                  {formatRupiah(product.harga.grosir)}
+                  {formatRupiah(applyMarkup(product.harga.grosir))}
                   {product.unit && <span className="text-[11px] font-bold text-gray-600">/{product.unit}</span>}
                 </p>
               </div>
               <div className="text-center">
                 <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Partai</span>
                 <p className="text-sm font-black text-gray-800 mt-0.5">
-                  {formatRupiah(product.harga.partai)}
+                  {formatRupiah(applyMarkup(product.harga.partai))}
                   {product.unit && <span className="text-[11px] font-bold text-gray-600">/{product.unit}</span>}
                 </p>
               </div>
@@ -170,7 +173,7 @@ export default function ProductDetailModal({
                 Harga {priceMode === 'eceran' ? 'Eceran' : priceMode === 'grosir' ? 'Grosir' : 'Partai'}
               </span>
               <p className="text-xl font-black text-slate-900 mt-1">
-                {formatRupiah(product.harga[priceMode])}
+                {formatRupiah(applyMarkup(product.harga[priceMode]))}
                 {product.unit && <span className="text-xs font-bold text-slate-600"> / {product.unit}</span>}
               </p>
             </div>

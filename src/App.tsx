@@ -58,6 +58,7 @@ import {
   parseUnitOptionsFromInfoUnit,
 } from './utils/helpers';
 import { downloadOrderExcel } from './utils/excelExport';
+import { filterAndRankProducts } from './utils/searchHelper';
 
 // Firebase & Services
 import { auth, testConnection, onAuthStateChanged, User as FirebaseUser } from './firebase';
@@ -78,6 +79,7 @@ import { GlobalMartLogo } from './components/GlobalMartLogo';
 import { OfflineModeModal } from './components/OfflineModeModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SearchWithSuggestions } from './components/SearchWithSuggestions';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 
 const SHEET_STOCK_LIST_URL =
@@ -156,6 +158,11 @@ export default function App() {
 
   const effectivePriceMode: BuyerPriceMode = activeBuyerCatalog ? activeBuyerCatalog.priceMode : 'all';
   const effectiveShowStock: boolean = activeBuyerCatalog ? activeBuyerCatalog.showStock : true;
+  const effectivePriceMarkup: number = isBuyerMode
+    ? Math.max(0, Math.round(activeBuyerCatalog?.priceMarkup || 0))
+    : 0;
+  const applyBuyerMarkup = (basePrice: number): number =>
+    basePrice > 0 ? basePrice + effectivePriceMarkup : 0;
 
   // Auto Grosir by Info Unit toggle (Seller mode persisted in localStorage; Buyer mode comes from Seller setup)
   const [sellerAutoGrosir, setSellerAutoGrosir] = useState<boolean>(() => {
@@ -1043,22 +1050,14 @@ export default function App() {
     return Array.from(set).sort();
   }, [isBuyerMode, allBrands, visibleBaseProducts]);
 
-  // Search & Filter
+  // Search & Filter (multi-field, any-order, punctuation-insensitive, typo-tolerant)
   const filteredProducts = useMemo(() => {
-    const query = searchTerm.toLowerCase().trim().split(/\s+/).filter((w) => w.length > 0);
-    return visibleBaseProducts.filter((p) => {
-      const matchSearch =
-        query.length === 0 ||
-        query.every(
-          (w) =>
-            p.nama.toLowerCase().includes(w) ||
-            p.sku.toLowerCase().includes(w) ||
-            (p.variasi && p.variasi.toLowerCase().includes(w))
-        );
+    const baseFiltered = visibleBaseProducts.filter((p) => {
       const matchCat = !selectedCategory || p.kategori === selectedCategory;
       const matchBrand = !selectedBrand || p.merk === selectedBrand;
-      return matchSearch && matchCat && matchBrand;
+      return matchCat && matchBrand;
     });
+    return filterAndRankProducts(baseFiltered, searchTerm);
   }, [visibleBaseProducts, searchTerm, selectedCategory, selectedBrand]);
 
   const paginatedProducts = useMemo(() => {
@@ -1096,20 +1095,20 @@ export default function App() {
     if (isBuyerMode && effectivePriceMode !== 'all') {
       if (effectivePriceMode === 'custom') {
         return {
-          price: getBuyerCustomPrice(product),
+          price: applyBuyerMarkup(getBuyerCustomPrice(product)),
           tierLabel: 'Harga Khusus',
           autoGrosirApplied: false,
         };
       }
       if (effectivePriceMode === 'eceran' && meetsGrosir) {
         return {
-          price: product.harga.grosir,
+          price: applyBuyerMarkup(product.harga.grosir),
           tierLabel: 'Grosir (Auto)',
           autoGrosirApplied: true,
         };
       }
       return {
-        price: product.harga[effectivePriceMode] || 0,
+        price: applyBuyerMarkup(product.harga[effectivePriceMode] || 0),
         tierLabel: PRICE_TIER_LABELS[effectivePriceMode],
         autoGrosirApplied: false,
       };
@@ -1117,20 +1116,20 @@ export default function App() {
 
     if (priceTier === 'eceran' && meetsGrosir) {
       return {
-        price: product.harga.grosir,
+        price: applyBuyerMarkup(product.harga.grosir),
         tierLabel: 'Grosir (Auto)',
         autoGrosirApplied: true,
       };
     }
     if (priceTier === 'custom') {
       return {
-        price: customPrice,
+        price: applyBuyerMarkup(customPrice),
         tierLabel: 'Custom',
         autoGrosirApplied: false,
       };
     }
     return {
-      price: product.harga[priceTier] || 0,
+      price: applyBuyerMarkup(product.harga[priceTier] || 0),
       tierLabel: PRICE_TIER_LABELS[priceTier],
       autoGrosirApplied: false,
     };
@@ -1168,7 +1167,7 @@ export default function App() {
     if (!threshold) return;
     if (oldQty < threshold.minQty && newQty >= threshold.minQty) {
       showToast(
-        `Qty ≥ ${threshold.minQty} ${product.unit || threshold.targetUnit}! Harga otomatis jadi Grosir (${formatRupiah(product.harga.grosir)})`,
+        `Qty ≥ ${threshold.minQty} ${product.unit || threshold.targetUnit}! Harga otomatis jadi Grosir (${formatRupiah(applyBuyerMarkup(product.harga.grosir))})`,
         'success'
       );
     }
@@ -1235,14 +1234,14 @@ export default function App() {
     if (isBuyerMode && effectivePriceMode !== 'all') {
       if (effectivePriceMode === 'custom') {
         return {
-          baseUnitPrice: getBuyerCustomPrice(product),
+          baseUnitPrice: applyBuyerMarkup(getBuyerCustomPrice(product)),
           baseTierLabel: 'Harga Khusus',
           canUpgradeToGrosir: false,
           existingCartQty,
         };
       }
       return {
-        baseUnitPrice: product.harga[effectivePriceMode] || 0,
+        baseUnitPrice: applyBuyerMarkup(product.harga[effectivePriceMode] || 0),
         baseTierLabel: PRICE_TIER_LABELS[effectivePriceMode],
         canUpgradeToGrosir: effectivePriceMode === 'eceran',
         existingCartQty,
@@ -1253,14 +1252,14 @@ export default function App() {
     if (activeTier === 'custom') {
       const customVal = existing?.customPrice ?? catalogCustomPrices[product.id] ?? product.harga.eceran ?? 0;
       return {
-        baseUnitPrice: customVal,
+        baseUnitPrice: applyBuyerMarkup(customVal),
         baseTierLabel: 'Custom',
         canUpgradeToGrosir: false,
         existingCartQty,
       };
     }
     return {
-      baseUnitPrice: product.harga[activeTier] || 0,
+      baseUnitPrice: applyBuyerMarkup(product.harga[activeTier] || 0),
       baseTierLabel: PRICE_TIER_LABELS[activeTier],
       canUpgradeToGrosir: activeTier === 'eceran',
       existingCartQty,
@@ -1927,7 +1926,7 @@ export default function App() {
             </div>
 
             {/* Product Controls, Search, Filter */}
-            <div className="bg-white p-2 sm:p-3 rounded-xl shadow-2xs border border-gray-200 flex flex-col gap-2">
+            <div className="bg-white p-2 sm:p-3 rounded-xl shadow-2xs border border-gray-200 flex flex-col gap-2 relative z-40">
               <div className="flex items-center justify-between flex-wrap gap-1.5">
                 <div className="flex items-center gap-1.5">
                   <h2 className="text-xs sm:text-sm font-bold text-gray-800 flex items-center gap-1.5">
@@ -2011,21 +2010,45 @@ export default function App() {
 
               <div className="flex flex-col xl:flex-row gap-1.5 sm:gap-2 items-stretch xl:items-center">
                 <div className="flex items-center gap-1.5 flex-1">
-                  <div className="relative flex-1">
-                    <span className="absolute inset-y-0 left-0 pl-2.5 flex items-center text-gray-400 pointer-events-none">
-                      <Search className="w-3.5 h-3.5" />
-                    </span>
-                    <input
-                      type="text"
-                      value={searchTerm}
-                      onChange={(e) => {
-                        setSearchTerm(e.target.value);
-                        setCurrentPage(1);
-                      }}
-                      className="w-full pl-8 pr-2.5 py-1.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 outline-none bg-gray-50/50 text-xs transition-all font-medium"
-                      placeholder="Cari nama produk / SKU..."
-                    />
-                  </div>
+                  <SearchWithSuggestions
+                    value={searchTerm}
+                    onChange={(val) => {
+                      setSearchTerm(val);
+                      setCurrentPage(1);
+                    }}
+                    products={visibleBaseProducts}
+                    categories={visibleCategories}
+                    brands={visibleBrands}
+                    placeholder="Cari nama, SKU, merk, kategori, info unit..."
+                    getPrice={(p) => {
+                      if (isBuyerMode && effectivePriceMode !== 'all') {
+                        return applyBuyerMarkup(
+                          effectivePriceMode === 'custom'
+                            ? getBuyerCustomPrice(p)
+                            : p.harga[effectivePriceMode] || 0
+                        );
+                      }
+                      const tier = catalogTiers[p.id] || globalPriceTier;
+                      return applyBuyerMarkup(
+                        tier === 'custom'
+                          ? catalogCustomPrices[p.id] || p.harga.eceran || 0
+                          : p.harga[tier] || 0
+                      );
+                    }}
+                    showStock={effectiveShowStock}
+                    onSelectCategory={(cat) => {
+                      setSelectedCategory(cat);
+                      setCurrentPage(1);
+                    }}
+                    onSelectBrand={(brand) => {
+                      setSelectedBrand(brand);
+                      setCurrentPage(1);
+                    }}
+                    onSelectProduct={(p) => setSelectedProductDetail(p)}
+                    onQuickAction={(p) => handleAddButtonClick(p.id, true)}
+                    quickActionLabel="Tambah"
+                    recentStorageKey="gm_recent_searches_shop"
+                  />
                   <button
                     onClick={() => setScannerOpen(true)}
                     className="active-tap p-1.5 bg-primary-100 text-primary-600 hover:bg-primary-200 rounded-lg transition-colors flex-shrink-0 shadow-2xs border border-primary-200 h-7 sm:h-8 aspect-square flex items-center justify-center cursor-pointer"
@@ -2143,7 +2166,9 @@ export default function App() {
                           ? getBuyerCustomPrice(product)
                           : product.harga[effectivePriceMode] || 0;
                       const isAutoGrosirNow = Boolean(cartItem?.autoGrosirApplied);
-                      const displayPrice = isAutoGrosirNow ? product.harga.grosir : baseDisplayPrice;
+                      const displayPrice = applyBuyerMarkup(
+                        isAutoGrosirNow ? product.harga.grosir : baseDisplayPrice
+                      );
 
                       return (
                         <div className={`w-full text-[10px] sm:text-xs font-extrabold rounded-lg px-2 py-1.5 mb-1.5 truncate text-center border ${
@@ -2175,13 +2200,13 @@ export default function App() {
                           className="w-full text-[10px] sm:text-xs font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-1 sm:p-1.5 mb-1.5 appearance-none cursor-pointer outline-none focus:ring-1 focus:ring-primary-400 transition-colors bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%236b7280%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22%2F%3E%3C%2Fsvg%3E')] bg-[length:8px_8px] bg-no-repeat bg-[position:right_6px_center] pr-4 truncate"
                         >
                           <option value="eceran">
-                            Ecr: {formatRupiah(product.harga.eceran)} /{product.unit}
+                            Ecr: {formatRupiah(applyBuyerMarkup(product.harga.eceran))} /{product.unit}
                           </option>
                           <option value="grosir">
-                            Grs: {formatRupiah(product.harga.grosir)} /{product.unit}
+                            Grs: {formatRupiah(applyBuyerMarkup(product.harga.grosir))} /{product.unit}
                           </option>
                           <option value="partai">
-                            Prt: {formatRupiah(product.harga.partai)} /{product.unit}
+                            Prt: {formatRupiah(applyBuyerMarkup(product.harga.partai))} /{product.unit}
                           </option>
                           {!isBuyerMode && <option value="custom">Custom</option>}
                         </select>
@@ -2841,6 +2866,7 @@ export default function App() {
             ? getBuyerCustomPrice(selectedProductDetail)
             : undefined
         }
+        priceMarkup={effectivePriceMarkup}
         autoGrosirEnabled={
           effectiveAutoGrosir &&
           (selectedProductDetail
@@ -2858,6 +2884,7 @@ export default function App() {
         product={unitModalProduct}
         options={unitModalOptions}
         baseUnitPrice={unitModalPricing.baseUnitPrice}
+        grosirUnitPrice={unitModalProduct ? applyBuyerMarkup(unitModalProduct.harga.grosir) : undefined}
         baseTierLabel={unitModalPricing.baseTierLabel}
         autoGrosirEnabled={effectiveAutoGrosir}
         canUpgradeToGrosir={unitModalPricing.canUpgradeToGrosir}
